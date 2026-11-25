@@ -1,0 +1,62 @@
+# Installed dependencies and generated builds; commit package-lock.json.
+node_modules/
+dist/
+build/
+*.tsbuildinfo
+.vite/
+.npm/
+.pnpm-store/
+.yarn/cache/
+
+# Local research tools and imported original assets (regenerated from the ZIP).
+tools/.cache/
+public/imported/
+*.zip
+*.7z
+*.rar
+
+# Python bytecode, environments and tool caches.
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.cache/
+
+# Playwright output, screenshots and coverage.
+test-results/
+playwright-report/
+blob-report/
+playwright/.cache/
+artifacts/
+coverage/
+.nyc_output/
+.coverage
+.coverage.*
+htmlcov/
+
+# Local environment and credentials; allow safe example templates.
+.env
+.env.*
+!.env.example
+!.env.*.example
+.envrc
+*.key
+*.p12
+*.pfx
+
+# Logs and local editor/OS files.
+*.log
+.idea/
+.vscode/
+*.swp
+*.swo
+*.tmp
+*.bak
+*.orig
+*~
+.DS_Store
+Thumbs.db
+Desktop.ini

@@ -1,0 +1,13 @@
+FROM rust:1.85-slim-bookworm AS codec
+RUN apt-get update && apt-get install -y --no-install-recommends bzip2 && rm -rf /var/lib/apt/lists/*
+ADD --checksum=sha256:39a6174a20104c2d2065f37b304253aaf3393aa724b1c153ab374b5711cb3845 https://nihav.org/na_game_tool-0.6.0.tar.bz2 /tmp/codec.tar.bz2
+RUN mkdir /codec && tar -xjf /tmp/codec.tar.bz2 -C /codec --strip-components=1
+WORKDIR /codec
+RUN cargo build --release --offline
+
+FROM python:3.12-slim-bookworm
+RUN pip install --no-cache-dir Pillow==11.3.0
+COPY --from=codec /codec/target/release/na_game_tool /usr/local/bin/na_game_tool
+COPY --from=codec /codec/COPYING.GPL3 /opt/nihav/COPYING.GPL3
+WORKDIR /app
+ENTRYPOINT ["python", "tools/import_world.py"]

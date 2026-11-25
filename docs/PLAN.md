@@ -1,0 +1,48 @@
+# Worlds browser restoration — first milestone
+
+Work lives in `D:\Study\For future\worlds`. The supplied ZIP is read-only input.
+Local development and build commands run in Docker Compose.
+
+## Architecture
+
+- React + TypeScript: recreate the desktop player's frame and controls.
+- Three.js: render imported geometry, textures, room switching and navigation.
+- Offline Python importer: read archive entries without executing bundled code;
+  decode the PERSISTER object graph and convert supported assets to browser data.
+- No database or online accounts in this milestone. Future server features belong
+  in a separate Node service; multi-user support is a later milestone.
+
+## Acceptance
+
+1. Import a real original world, including room geometry and local textures.
+2. Display it in a browser with keyboard movement, mouse look and room selection.
+3. Keep clear records of unsupported or missing assets; never present invented
+   geometry or fake online users as restored original content.
+4. Verify importer bounds and references, type-check/build in Docker, and exercise
+   visible controls with Playwright at desktop and smaller viewports.
+
+## Boundaries
+
+This is an experimental viewer, not a complete reproduction of the original
+runtime. Legacy scripts, network servers and embedded URLs are not executed.
+Original resource licensing is independent of the new viewer source.
+
+## Second milestone: core interactive client
+
+User priority: transitions, animations, avatars and chat. Preserve the same local
+Docker command and original resources. Add:
+
+- Real-time portal windows and paired-portal camera transforms, walking through
+  openings, room navigation history and local bookmarks.
+- A bounded interpreter for the original startup/click/proximity sensors and
+  Move/Animate/Sequence/Wait/Visibility/Teleport actions. No arbitrary legacy code.
+- Walking/floor collision plus an explicit exploration mode.
+- Original billboard avatars, selection and gestures; actual room presence and
+  room chat over a new local WebSocket server. This is an independent server,
+  not access to the historical network.
+- Node HTTP controller, room service and in-memory session store as separate
+  modules. No database or user accounts in this milestone. Add API tests with
+  each endpoint and multi-browser Playwright checks for presence/chat.
+
+Track remaining compatibility gaps honestly in FEATURES.md; this milestone does
+not establish that every feature of all 598 archived worlds is implemented.

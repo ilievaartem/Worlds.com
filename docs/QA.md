@@ -1,0 +1,91 @@
+# QA inventory
+
+The first inventory and results below describe v0.1. Current v0.2 checks and
+remaining limitations are recorded at the end of this file.
+
+Initial view: the full player frame, 3D scene, navigation, room name, local-only
+status and visible movement controls fit inside the viewport without page scroll.
+
+| Claim / control | Functional check | Visual state |
+| --- | --- | --- |
+| Original room renders | Canvas exists; rendered triangle count > 0; no page errors | Reception after textures load |
+| Room navigation | Search and select ChatHall; return to Reception | Both rooms, active list item and address |
+| Empty search | Search nonsense; display no-results text; clear search | Empty list |
+| Keyboard movement | Focus canvas, move with W; coordinates change | Scene after movement |
+| Mouse look | Drag in canvas | Different camera direction |
+| Reset | Return to saved original spawn coordinates | Initial scene after reset |
+| Touch movement | Hold movement button; release; coordinates stop changing | Narrow viewport |
+| Wireframe | Toggle on and off | Scene in both modes |
+| Retro filtering | Toggle on and off | Textured scene in both modes |
+| Map | Open, inspect original image, close | Map dialog |
+| Import | Open report, expand issues, download JSON | Dense report state |
+| Help | Open, close with Escape and button | Help dialog |
+| Home | Navigate from another room | Reception |
+| Narrow layout | Open and close room drawer, navigate | 390×844 viewport |
+| Failed import | Intercept missing manifest; retry | Missing-resources screen |
+
+Importer checks: exact consumption of real PERSISTER files including trailer;
+truncated input rejected; unsupported classes/versions fail; geometry and references
+validated; original archive read only; no original executable is launched.
+
+Known exclusions: exact visual comparison against a running original client,
+all original actions, animated avatars, full portal semantics, gravity and original
+collision behaviour, networking and multiplayer.
+
+## Results — 2026-11-25
+
+- Importer: 8 tests passed, including three complete original streams, exact
+  Reception spawn, modified UTF-8 and truncated/unknown format rejection.
+- Playwright: 7 tests passed. A 38-second exploratory journey opened all 25
+  rooms and turned the camera in each without JavaScript errors.
+- Original import: 2,382 objects, 25 rooms, 45 static models and 113 textures.
+- TypeScript and Vite production build passed. The initial JavaScript is split
+  into application, React and Three.js chunks.
+- npm audit: zero reported vulnerabilities after updating Vite to 6.4.6.
+- Reviewed desktop, moved-camera, wireframe, mobile, help, map and report
+  screenshots. At 390×844 the viewport, controls and coordinate status fit
+  without page overflow. Modal content scrolls inside the dialog when needed.
+- Fixed a held-movement focus bug found by Playwright and a development-server
+  performance problem caused by polling thousands of research-cache files on
+  a Windows bind mount. Excluded research and generated assets from watching.
+- The original map is a four-state sprite sheet; the viewer displays its
+  normal map state rather than showing all four states together.
+- Browser automation ran in Docker Chromium. The host browser launch could not
+  establish its debugging pipe; the container tests supplied functional checks
+  and screenshots instead. Test browser contexts are closed by the runner.
+- The web Docker service is intentionally left running for the user's preview.
+
+Main visible limitation: portal surfaces currently show stored fallback colours
+instead of views into adjacent rooms. This prevents a claim of exact fidelity.
+
+## Results — v0.2, 2026-11-25
+
+- Playwright: all 17 tests passed in 2.1 minutes through Docker Chromium.
+- Importer: 10 tests passed, including indexed MOV normalization that preserves
+  compressed frame payloads and rejects invalid offsets.
+- TypeScript and the Vite production build passed.
+- npm audit: zero reported vulnerabilities.
+- Original import now includes 150 texture resources and six original avatar
+  images. All six gallery images are checked for successful browser decoding.
+- Portal checks cover room changes, walking back through a paired opening,
+  navigation history, rigid round-trip transforms, bounded crossing and unequal
+  portal heights. The latter preserves height above the bottom edge.
+- Action checks use the actual imported Ground Zero data: Reception's kiosk
+  spins and cycles textures; pausing stops the runtime; entering AvatarEnter's
+  original proximity zone opens its original sliding door.
+- Multiplayer checks use three independent browser contexts, verify visible
+  peers and public messages, verify that a whisper reaches only its recipient,
+  and verify room separation and public-history reload without private messages.
+- Existing room navigation, movement, dialogs, import failure recovery and the
+  390×844 layout remain covered. Exploration visits all 25 rooms.
+- Reviewed portal, avatar-gallery, multiplayer and mobile screenshots in Docker
+  Chromium. Restarting the web service after import fixes Vite's cached public
+  file list; this step is now documented in README.md.
+
+Live portal views replace v0.1's flat placeholders, but fidelity remains
+approximate: recursion is limited to two levels, some distant surfaces still
+show fallback colours, and special mirror portals are not reproduced exactly.
+The provided archive contains client assets rather than an original server;
+the new guest room server is independent and keeps chat history in memory.
+Avatars use original images with simplified gestures, not the original
+articulated skeletons. See FEATURES.md for the complete remaining scope.

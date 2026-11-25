@@ -1,0 +1,627 @@
+import * as THREE from 'three';
+import type { LegacyObject, ModelBatch, PlayerState, ViewStats, WorldData } from './types';
+import { portalFrame, portalTransform, crossesPortal } from './portalMath';
+import { LegacyRuntime } from './LegacyRuntime';
+
+type Callbacks = {
+  stats: (value: ViewStats) => void;
+  portal: (room: string) => void;
+  status: (value: string) => void;
+  avatar?: () => void;
+  external?: (url: string) => void;
+};
+type RoomScene = {
+  scene: THREE.Scene; root: THREE.Group; background: THREE.Scene; backgroundRoot: THREE.Group;
+  nodes: Map<number, THREE.Object3D>; meshes: THREE.Mesh[]; portals: THREE.Mesh[]; colliders: THREE.Mesh[];
+};
+
+export class WorldViewer {
+  readonly renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  private backgroundScene = new THREE.Scene();
+  private backgroundRoot = new THREE.Group();
+  readonly camera = new THREE.PerspectiveCamera(65, 1, 1, 200_000);
+  private root = new THREE.Group();
+  private keys = new Set<string>();
+  private textures = new Map<string, THREE.Texture>();
+  private textureLoader = new THREE.TextureLoader();
+  private pendingTextures = 0;
+  private room: LegacyObject | null = null;
+  private yaw = 0;
+  private pitch = 0;
+  private last = 0;
+  private lastStats = 0;
+  private frameId = 0;
+  private dragging = false;
+  private moved = false;
+  private wireframe = false;
+  private pixelated = true;
+  private colliders: THREE.Mesh[] = [];
+  private portals: THREE.Mesh[] = [];
+  private observer: ResizeObserver;
+  private ray = new THREE.Raycaster();
+  private abort = new AbortController();
+  private geometryCache = new Map<string, THREE.BufferGeometry>();
+  private materialCache = new Map<string, THREE.MeshBasicMaterial>();
+  private views = new Map<number, RoomScene>();
+  private active: RoomScene | null = null;
+  private portalTargets = new Map<string, THREE.WebGLRenderTarget>();
+  private portalMaterials = new Map<string, THREE.ShaderMaterial>();
+  private runtime: LegacyRuntime;
+  private portalCamera = new THREE.PerspectiveCamera();
+  private portalCooldown = 0;
+  private renderedFrames = 0;
+  private walking = true;
+  private velocityY = 0;
+  private peerRoot = new THREE.Group();
+  private peers = new Map<string, THREE.Group>();
+  private extraMaterials: THREE.Material[] = [];
+  private extraTextures: THREE.Texture[] = [];
+
+  get currentRoomId() { return this.room?.id ?? null; }
+
+  constructor(private host: HTMLElement, private data: WorldData, private callbacks: Callbacks) {
+    this.renderer = new THREE.WebGLRenderer({ antialias: false, powerPreference: 'high-performance' });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.setClearColor(0x080b10);
+    const canvas = this.renderer.domElement;
+    canvas.tabIndex = 0;
+    canvas.setAttribute('data-testid', 'world-canvas');
+    canvas.setAttribute('aria-label', 'Тривимірний світ. WASD — рух; стрілки — поворот; перетягування мишею — огляд.');
+    this.host.appendChild(canvas);
+    this.root.rotation.x = -Math.PI / 2; // Original scenes use Z-up.
+    this.backgroundRoot.rotation.x = -Math.PI / 2;
+    this.scene.add(this.root);
+    this.backgroundScene.add(this.backgroundRoot);
+    this.renderer.autoClear = false;
+    this.runtime = new LegacyRuntime(data, {
+      texture: (target, url) => target.traverse(child => {
+        if (child instanceof THREE.Mesh && child.material instanceof THREE.MeshBasicMaterial) {
+          if (!child.userData.animatedMaterial) {
+            child.material = child.material.clone(); child.userData.animatedMaterial = true;
+            this.extraMaterials.push(child.material);
+          }
+          child.material.map = this.texture(url); child.material.color.setHex(0xffffff); child.material.needsUpdate = true;
+        }
+      }),
+      teleport: action => {
+        if (action.world) { callbacks.status(`Інший світ ще не імпортовано: ${action.world}`); return; }
+        const room = data.rooms.find(r => r.name === action.room);
+        if (!room) return;
+        this.setRoom(room.id);
+        if (!action.defaultCoordinates) {
+          const xyz = this.get(action.coords)?.xyz;
+          if (xyz) this.camera.position.set(xyz[0], xyz[2], -xyz[1]);
+          this.yaw = THREE.MathUtils.degToRad(action.angle ?? 0); this.orient();
+        }
+        callbacks.portal(room.name);
+      },
+      message: callbacks.status, avatar: () => callbacks.avatar?.(), external: url => callbacks.external?.(url),
+    });
+    const options = { signal: this.abort.signal };
+    canvas.addEventListener('keydown', (event) => {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) {
+        event.preventDefault();
+        this.keys.add(event.code);
+      }
+    }, options);
+    window.addEventListener('keyup', event => this.keys.delete(event.code), options);
+    window.addEventListener('blur', () => this.keys.clear(), options);
+    canvas.addEventListener('blur', () => this.keys.clear(), options);
+    canvas.addEventListener('pointerdown', event => {
+      canvas.focus();
+      this.dragging = true;
+      this.moved = false;
+      canvas.setPointerCapture(event.pointerId);
+    }, options);
+    canvas.addEventListener('pointermove', event => {
+      if (!this.dragging) return;
+      if (Math.abs(event.movementX) + Math.abs(event.movementY) > 1) this.moved = true;
+      this.yaw -= event.movementX * 0.004;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - event.movementY * 0.004, -1.4, 1.4);
+      this.orient();
+    }, options);
+    canvas.addEventListener('pointerup', event => {
+      this.dragging = false;
+      if (!this.moved) this.pickObject(event);
+    }, options);
+    canvas.addEventListener('pointercancel', () => { this.dragging = false; }, options);
+    this.observer = new ResizeObserver(() => this.resize());
+    this.observer.observe(host);
+    this.resize();
+    this.frameId = requestAnimationFrame(this.animate);
+  }
+
+  private get(id?: number) {
+    return id === undefined ? undefined : this.data.graph.objects[id];
+  }
+
+  private texture(url: string): THREE.Texture {
+    if (!url.startsWith('/imported/')) throw new Error('Unexpected asset URL');
+    let texture = this.textures.get(url);
+    if (!texture) {
+      this.pendingTextures++;
+      this.host.dataset.assetsReady = 'false';
+      const finished = () => {
+        this.pendingTextures--;
+        this.host.dataset.assetsReady = String(this.pendingTextures === 0);
+      };
+      texture = this.textureLoader.load(url, finished, undefined, () => {
+        finished();
+        this.callbacks.status('Не вдалося завантажити одну з текстур. Перевірте імпорт.');
+      });
+      texture.colorSpace = THREE.SRGBColorSpace;
+      texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      texture.magFilter = this.pixelated ? THREE.NearestFilter : THREE.LinearFilter;
+      texture.minFilter = THREE.LinearMipmapLinearFilter;
+      this.textures.set(url, texture);
+    }
+    return texture;
+  }
+
+  private material(node?: LegacyObject, batch?: ModelBatch): THREE.MeshBasicMaterial {
+    const url = batch?.texture ?? node?.textureUrl;
+    const rgb = batch?.color ?? (node?.color ?? [160, 160, 160]).map(c => c / 255);
+    const opacity = THREE.MathUtils.clamp(batch?.opacity ?? node?.opacity ?? 1, 0, 1);
+    const key = JSON.stringify([url, rgb, opacity, node?.embeddedTexture]);
+    const cached = this.materialCache.get(key);
+    if (cached) return cached;
+    let map = url ? this.texture(url) : null;
+    const embedded = this.get(node?.embeddedTexture);
+    if (!map && embedded?.type === 'StringTexture') {
+      const canvas = document.createElement('canvas');
+      canvas.width = 512; canvas.height = 128;
+      const ctx = canvas.getContext('2d')!;
+      ctx.fillStyle = `#${new THREE.Color((embedded.background ?? 0) & 0xffffff).getHexString()}`;
+      ctx.fillRect(0, 0, 512, 128);
+      ctx.fillStyle = `#${new THREE.Color((embedded.foreground ?? 0xffffff) & 0xffffff).getHexString()}`;
+      ctx.font = `${Math.min(embedded.size ?? 24, 64)}px Arial`;
+      ctx.textBaseline = 'middle';
+      ctx.fillText(embedded.text ?? '', 8, 64, 496);
+      map = new THREE.CanvasTexture(canvas);
+      map.colorSpace = THREE.SRGBColorSpace;
+    }
+    // RenderWare's stored fallback colours are often palette placeholders.
+    // Textured surfaces use the decoded original image without those tints.
+    const color = map ? new THREE.Color(0xffffff) : new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
+    const material = new THREE.MeshBasicMaterial({ map, color, side: THREE.DoubleSide,
+      transparent: opacity < 1, opacity, wireframe: this.wireframe, alphaTest: 0.01 });
+    this.materialCache.set(key, material);
+    return material;
+  }
+
+  private geometry(key: string, positions: number[], uv: number[]): THREE.BufferGeometry {
+    let geometry = this.geometryCache.get(key);
+    if (!geometry) {
+      geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+      geometry.computeVertexNormals();
+      geometry.computeBoundingBox();
+      this.geometryCache.set(key, geometry);
+    }
+    return geometry;
+  }
+
+  private build(id: number, ancestors: Set<number>, background: boolean, view: RoomScene): THREE.Object3D | null {
+    const node = this.get(id);
+    if (!node || ancestors.has(id)) return null;
+    const branch = new Set(ancestors).add(id);
+    const group = new THREE.Group();
+    group.userData.nodeId = id;
+    group.userData.bumpable = ((node.flags ?? 0) & 2) !== 0;
+    view.nodes.set(id, group);
+    group.name = node.name ?? node.type;
+    if (node.matrix) {
+      group.matrix.fromArray(node.matrix);
+      group.matrixAutoUpdate = false;
+    }
+    group.visible = node.flags === undefined || (node.flags & 1) !== 0;
+    const addMesh = (geometry: THREE.BufferGeometry, material: THREE.MeshBasicMaterial) => {
+      const mesh = new THREE.Mesh(geometry, material);
+      mesh.name = group.name;
+      mesh.userData.node = node;
+      group.add(mesh);
+      if (!background) view.meshes.push(mesh);
+      if (!background && ((node.flags ?? 0) & 2)) view.colliders.push(mesh);
+      if (!background && node.type === 'Portal' && node.farRoom && !node.farWorld) {
+        view.portals.push(mesh);
+        mesh.userData.fallback = material;
+      }
+      return mesh;
+    };
+    if (node.type === 'Rect' || node.type === 'Portal') {
+      const u = node.u ?? 1, v = node.v ?? 1, x = node.uOff ?? 0, y = node.vOff ?? 0;
+      const geometry = this.geometry(`rect-${id}`, [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1],
+        [x, y, x + u, y, x + u, y + v, x, y, x + u, y + v, x, y + v]);
+      addMesh(geometry, this.material(this.get(node.material)));
+    } else if (node.type === 'RectPatch') {
+      const x = node.xDim ?? 1, y = node.yDim ?? 1, z = node.heights ?? [0, 0, 0, 0];
+      const points = [[0, 0, z[0]], [0, y, z[1]], [x, y, z[2]], [x, 0, z[3]]];
+      const positions = [0, 1, 2, 0, 2, 3].flatMap(i => points[i]);
+      const u = node.xTile ?? 1, v = node.yTile ?? 1;
+      addMesh(this.geometry(`patch-${id}`, positions, [0, 0, 0, v, u, v, 0, 0, u, v, u, 0]), this.material(this.get(node.material)));
+    } else if ((node.type === 'Shape' || node.type === 'PosableShape') && node.url) {
+      this.data.models[node.url]?.batches.forEach((batch, i) => {
+        addMesh(this.geometry(`${node.url}-${i}`, batch.positions, batch.uvs), this.material(undefined, batch));
+      });
+    }
+    for (const child of node.children ?? []) {
+      const value = this.build(child, branch, background, view);
+      if (value) group.add(value);
+    }
+    return group;
+  }
+
+  private createView(id: number): RoomScene {
+    const cached = this.views.get(id);
+    if (cached) return cached;
+    const room = this.get(id)!;
+    const view: RoomScene = { scene: new THREE.Scene(), root: new THREE.Group(), background: new THREE.Scene(), backgroundRoot: new THREE.Group(), nodes: new Map(), meshes: [], portals: [], colliders: [] };
+    view.root.rotation.x = view.backgroundRoot.rotation.x = -Math.PI / 2;
+    view.scene.add(view.root); view.background.add(view.backgroundRoot);
+    view.background.background = new THREE.Color(room.sky == null ? 0x080b10 : room.sky & 0xffffff);
+    this.views.set(id, view);
+    if (room.background) {
+      const value = this.build(room.background, new Set(), true, view);
+      if (value) view.backgroundRoot.add(value);
+    }
+    for (const child of [...(room.children ?? []), ...(room.environment ? [room.environment] : [])]) {
+      const value = this.build(child, new Set(), false, view);
+      if (value) view.root.add(value);
+    }
+    view.root.updateMatrixWorld(true);
+    return view;
+  }
+
+  setRoom(id: number, arrival?: THREE.Matrix4) {
+    const room = this.get(id);
+    if (!room || !['Room', 'WrStaircase'].includes(room.type)) return;
+    this.room = room;
+    this.keys.clear();
+    const view = this.createView(id);
+    this.active = view; this.scene = view.scene; this.root = view.root;
+    this.backgroundScene = view.background; this.backgroundRoot = view.backgroundRoot;
+    this.colliders = view.colliders; this.portals = view.portals;
+    for (const [nodeId, object] of view.nodes) {
+      const source = this.get(nodeId)!;
+      if (source.matrix) object.matrix.fromArray(source.matrix);
+      object.visible = source.flags === undefined || (source.flags & 1) !== 0;
+      object.userData.bumpable = ((source.flags ?? 0) & 2) !== 0;
+    }
+    this.scene.add(this.peerRoot);
+    this.root.updateMatrixWorld(true);
+    for (const object of Object.values(this.data.graph.objects)) {
+      if (object.type === 'AnimateAction' && view.nodes.has(this.actionOwner(object.id))) {
+        object.frameUrls?.forEach(url => this.texture(url));
+      }
+    }
+    this.host.dataset.assetsReady = String(this.pendingTextures === 0);
+    if (arrival) {
+      arrival.decompose(this.camera.position, this.camera.quaternion, new THREE.Vector3());
+      const euler = new THREE.Euler().setFromQuaternion(this.camera.quaternion, 'YXZ');
+      this.yaw = euler.y; this.pitch = euler.x; this.orient();
+    } else this.resetCamera();
+    this.velocityY = 0;
+    this.runtime.enter(view.nodes);
+    this.portalCooldown = performance.now() + 350;
+    this.host.dataset.portalViews = '0';
+    this.emitStats(0);
+  }
+
+  resetCamera() {
+    if (!this.room) return;
+    const xyz = this.get(this.room.spawn)?.xyz ?? [0, 0, 150];
+    this.camera.position.set(xyz[0], xyz[2], -xyz[1]);
+    const axis = this.get(this.room.axis)?.xyz ?? [0, 0, -1];
+    const rotation = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(axis[0], axis[2], -axis[1]).normalize(), THREE.MathUtils.degToRad(this.room.angle ?? 0));
+    const direction = new THREE.Vector3(0, 0, -1).applyQuaternion(rotation);
+    this.yaw = Math.atan2(-direction.x, -direction.z);
+    this.pitch = 0;
+    this.orient();
+    if (this.walking) this.floor(true);
+    this.emitStats(0);
+  }
+
+  private orient() {
+    this.camera.quaternion.setFromEuler(new THREE.Euler(this.pitch, this.yaw, 0, 'YXZ'));
+  }
+
+  focus() { this.renderer.domElement.focus(); }
+  setKey(key: string, down: boolean) { if (down) this.keys.add(key); else this.keys.delete(key); }
+  setWalking(value: boolean) { this.walking = value; this.velocityY = 0; if (value) this.floor(true); }
+  setAnimations(value: boolean) { this.runtime.enabled = value; }
+  getActions() { return this.runtime.clickables(); }
+  activateObject(id: number) { return this.runtime.click(id); }
+  getPortals() { return this.portals.map(mesh => mesh.userData.node as LegacyObject).filter(node => !!this.destination(node))
+    .map(node => ({ id: node.id, name: node.name ?? '', room: node.farRoom ?? '' })); }
+  goPortal(id: number) { const mesh = this.portals.find(p => p.userData.node.id === id); if (mesh) this.travel(mesh, true); }
+
+  private actionOwner(id: number) {
+    return Object.values(this.data.graph.objects).find(value => value.matrix && value.actions?.includes(id))?.id ?? -1;
+  }
+
+  private destination(node: LegacyObject) {
+    if (node.farWorld) return null;
+    const room = this.data.rooms.find(r => r.name === node.farRoom);
+    if (!room) return null;
+    const view = this.createView(room.id);
+    const far = node.farPortal ? view.nodes.get(node.farPortal) : [...view.nodes.values()].find(v => this.get(v.userData.nodeId)?.name === node.farPortalName);
+    if (!far) return null;
+    view.root.updateMatrixWorld(true);
+    return { room, view, far };
+  }
+
+  private travel(mesh: THREE.Mesh, centre = false) {
+    const node = mesh.userData.node as LegacyObject, destination = this.destination(node);
+    if (!destination) return;
+    this.runtime.bump(node.id);
+    this.camera.updateMatrixWorld(true);
+    const matrix = portalTransform(mesh.matrixWorld, destination.far.matrixWorld);
+    const arrival = matrix.multiply(this.camera.matrixWorld);
+    const frame = portalFrame(destination.far.matrixWorld);
+    const normal = new THREE.Vector3().setFromMatrixColumn(frame, 2);
+    if (centre) {
+      const position = new THREE.Vector3().setFromMatrixPosition(frame);
+      position.addScaledVector(normal, 50);
+      position.y += 120;
+      const orientation = new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(new THREE.Vector3(), normal, new THREE.Vector3(0, 1, 0)));
+      arrival.compose(position, orientation, new THREE.Vector3(1, 1, 1));
+    } else {
+      const position = new THREE.Vector3().setFromMatrixPosition(arrival).addScaledVector(normal, 12);
+      arrival.setPosition(position);
+    }
+    this.setRoom(destination.room.id, arrival);
+    this.callbacks.portal(destination.room.name);
+  }
+
+  private visible(object: THREE.Object3D) {
+    let value: THREE.Object3D | null = object;
+    while (value) { if (!value.visible) return false; value = value.parent; }
+    return true;
+  }
+
+  private floor(snap = false, dt = 0) {
+    if (!this.active) return;
+    const start = this.camera.position.clone().add(new THREE.Vector3(0, snap ? 1 : 55, 0));
+    this.ray.set(start, new THREE.Vector3(0, -1, 0)); this.ray.far = 5000;
+    const hits = this.ray.intersectObjects(this.active.meshes).filter(hit => {
+      if ((!this.visible(hit.object) && hit.object.userData.node?.type !== 'RectPatch') || hit.object.userData.node?.type === 'Portal' || !hit.face) return false;
+      const normal = hit.face.normal.clone().transformDirection(hit.object.matrixWorld);
+      return Math.abs(normal.y) > .6 && hit.point.y <= this.camera.position.y - 60;
+    });
+    const ground = hits[0];
+    // The original Room.floorHeight returns zero without a matching FloorPatch.
+    const groundHeight = ground?.point.y ?? 0;
+    if (snap) { this.camera.position.y = groundHeight + 120; return; }
+    this.velocityY -= 1000 * dt;
+    this.camera.position.y += this.velocityY * dt;
+    if (this.camera.position.y <= groundHeight + 120) { this.camera.position.y = groundHeight + 120; this.velocityY = 0; }
+    if (this.camera.position.y < -10_000) this.resetCamera();
+  }
+
+  private clearPath(delta: THREE.Vector3) {
+    const distance = delta.length();
+    if (!distance) return true;
+    for (const height of [0, -60, -95]) {
+      this.ray.set(this.camera.position.clone().add(new THREE.Vector3(0, height, 0)), delta.clone().normalize());
+      this.ray.far = distance + 18;
+      const hit = this.ray.intersectObjects(this.colliders).find(value => {
+        if (!this.visible(value.object)) return false;
+        const node = value.object.userData.node as LegacyObject;
+        if (node.type === 'Portal' && this.destination(node)) return false;
+        return value.object.parent?.userData.bumpable !== false;
+      });
+      if (hit) { this.runtime.bump(hit.object.userData.node.id); return false; }
+    }
+    return true;
+  }
+
+  setWireframe(value: boolean) {
+    this.wireframe = value;
+    this.materialCache.forEach(material => { material.wireframe = value; });
+    this.extraMaterials.forEach(material => { if (material instanceof THREE.MeshBasicMaterial) material.wireframe = value; });
+    if (value) this.portals.forEach(portal => { portal.material = portal.userData.fallback; });
+  }
+
+  setPixelated(value: boolean) {
+    this.pixelated = value;
+    this.textures.forEach(texture => {
+      texture.magFilter = value ? THREE.NearestFilter : THREE.LinearFilter;
+      texture.needsUpdate = true;
+    });
+  }
+
+  private resize() {
+    const width = Math.max(1, this.host.clientWidth), height = Math.max(1, this.host.clientHeight);
+    this.camera.aspect = width / height;
+    this.camera.updateProjectionMatrix();
+    this.renderer.setSize(width, height);
+  }
+
+  private pickObject(event: PointerEvent) {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const point = new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
+    this.ray.setFromCamera(point, this.camera);
+    this.ray.far = 10_000;
+    const hit = this.ray.intersectObjects(this.active?.meshes ?? []).find(value => this.visible(value.object));
+    if (hit) {
+      let object: THREE.Object3D | null = hit.object;
+      while (object) {
+        if (object.userData.nodeId && this.runtime.click(object.userData.nodeId)) return;
+        object = object.parent;
+      }
+      if (this.portals.includes(hit.object as THREE.Mesh)) this.travel(hit.object as THREE.Mesh, true);
+    }
+  }
+
+  private renderPortals() {
+    if (!this.active || this.wireframe) return;
+    let rendered = 0;
+    let budget = 12;
+    const render = (mesh: THREE.Mesh, camera: THREE.PerspectiveCamera, path: number[], depth: number): boolean => {
+      const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+      if (!budget || !this.visible(mesh) || !frustum.intersectsObject(mesh)) return false;
+      const frame = portalFrame(mesh.matrixWorld);
+      const centre = new THREE.Vector3().setFromMatrixPosition(frame), normal = new THREE.Vector3().setFromMatrixColumn(frame, 2);
+      if (camera.position.clone().sub(centre).dot(normal) <= .1) return false;
+      const node = mesh.userData.node as LegacyObject, destination = this.destination(node);
+      if (!destination || path.includes(node.id)) return false;
+      const key = [...path, node.id].join('-');
+      budget--;
+      let target = this.portalTargets.get(key);
+      if (!target) {
+        const width = Math.min(768, this.host.clientWidth), height = Math.max(128, Math.round(width / this.camera.aspect));
+        target = new THREE.WebGLRenderTarget(width, height, { depthBuffer: true });
+        target.texture.colorSpace = THREE.LinearSRGBColorSpace;
+        this.portalTargets.set(key, target);
+        const material = new THREE.ShaderMaterial({
+          uniforms: { portalMap: { value: target.texture } }, side: THREE.DoubleSide,
+          vertexShader: 'varying vec4 screenPosition; void main() { screenPosition = projectionMatrix * modelViewMatrix * vec4(position, 1.0); gl_Position = screenPosition; }',
+          fragmentShader: 'uniform sampler2D portalMap; varying vec4 screenPosition; void main() { vec2 uv = screenPosition.xy / screenPosition.w * 0.5 + 0.5; gl_FragColor = texture2D(portalMap, uv); #include <colorspace_fragment>\n }'.replace('; #include', ';\n #include'),
+        });
+        this.portalMaterials.set(key, material);
+      }
+      const virtualCamera = new THREE.PerspectiveCamera().copy(camera, false);
+      const cameraMatrix = portalTransform(mesh.matrixWorld, destination.far.matrixWorld).multiply(camera.matrixWorld);
+      cameraMatrix.decompose(virtualCamera.position, virtualCamera.quaternion, new THREE.Vector3());
+      virtualCamera.updateMatrixWorld(true);
+      const saved = destination.view.portals.map(portal => portal.material);
+      // Per-path targets prevent feedback. Two levels show the original
+      // auxiliary view rooms without unbounded recursion around room cycles.
+      destination.view.portals.forEach(portal => { portal.material = portal.userData.fallback; });
+      if (depth < 1) for (const child of destination.view.portals) render(child, virtualCamera, [...path, node.id], depth + 1);
+      destination.view.backgroundRoot.position.copy(virtualCamera.position);
+      const farFrame = portalFrame(destination.far.matrixWorld);
+      const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3().setFromMatrixColumn(farFrame, 2), new THREE.Vector3().setFromMatrixPosition(farFrame));
+      this.renderer.setRenderTarget(target); this.renderer.clippingPlanes = [];
+      this.renderer.clear(); this.renderer.render(destination.view.background, virtualCamera); this.renderer.clearDepth();
+      this.renderer.clippingPlanes = [plane];
+      this.renderer.render(destination.view.scene, virtualCamera);
+      this.renderer.clippingPlanes = []; this.renderer.setRenderTarget(null);
+      destination.view.portals.forEach((portal, i) => { portal.material = saved[i]; });
+      mesh.material = this.portalMaterials.get(key)!;
+      return true;
+    };
+    for (const mesh of this.portals) if (rendered < 6 && render(mesh, this.camera, [], 0)) rendered++;
+    this.host.dataset.portalViews = String(rendered);
+  }
+
+  setPeers(players: PlayerState[], selfId: string | null) {
+    const others = players.filter(player => player.id !== selfId && player.roomId === this.currentRoomId);
+    const ids = new Set(others.map(p => p.id));
+    this.host.dataset.peers = String(others.length);
+    for (const [id, group] of this.peers) if (!ids.has(id)) {
+      this.peerRoot.remove(group);
+      group.traverse(child => { if (child instanceof THREE.Sprite) { if (child.userData.label) child.material.map?.dispose(); child.material.dispose(); } });
+      this.peers.delete(id);
+    }
+    for (const player of others) {
+      let group = this.peers.get(player.id);
+      if (group && (group.userData.avatarId !== player.avatarId || group.userData.name !== player.name)) {
+        this.peerRoot.remove(group);
+        group.traverse(child => { if (child instanceof THREE.Sprite) { if (child.userData.label) child.material.map?.dispose(); child.material.dispose(); } });
+        this.peers.delete(player.id); group = undefined;
+      }
+      const target = new THREE.Vector3(player.position[0], player.position[2] - 120, -player.position[1]);
+      if (!group) {
+        group = new THREE.Group(); group.position.copy(target);
+        group.userData.avatarId = player.avatarId; group.userData.name = player.name;
+        const avatar = this.data.avatars?.find(a => a.id === player.avatarId) ?? this.data.avatars?.[0];
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: avatar ? this.texture(avatar.url) : null, transparent: true, alphaTest: .1 }));
+        const aspect = avatar?.aspect ?? .8, height = Math.min(180, 240 / aspect);
+        sprite.userData.baseHeight = height;
+        sprite.scale.set(height * aspect, height, 1); sprite.position.y = height / 2; group.add(sprite);
+        const label = document.createElement('canvas'); label.width = 256; label.height = 48;
+        const context = label.getContext('2d')!;
+        context.fillStyle = '#112c43cc'; context.fillRect(0, 0, 256, 48);
+        context.fillStyle = '#ffffff'; context.font = '24px Tahoma'; context.textAlign = 'center'; context.fillText(player.name, 128, 33, 246);
+        const texture = new THREE.CanvasTexture(label); texture.colorSpace = THREE.SRGBColorSpace;
+        const name = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
+        name.userData.label = true; name.scale.set(180, 34, 1); name.position.y = height + 30; group.add(name);
+        this.peerRoot.add(group); this.peers.set(player.id, group);
+      }
+      group.userData.target = target; group.userData.gesture = player.gesture;
+      group.userData.gestureUntil = player.gestureUntil;
+    }
+  }
+
+  private animatePeers(dt: number, time: number) {
+    for (const group of this.peers.values()) {
+      group.position.lerp(group.userData.target, 1 - Math.exp(-12 * dt));
+      const sprite = group.children[0] as THREE.Sprite;
+      const gesture = group.userData.gestureUntil > Date.now() ? group.userData.gesture : null;
+      sprite.position.y = sprite.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(time / 110) * 12 : 0);
+      sprite.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
+      sprite.scale.y = sprite.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
+    }
+  }
+
+  private emitStats(fps: number) {
+    this.callbacks.stats({ position: [Math.round(this.camera.position.x), Math.round(-this.camera.position.z), Math.round(this.camera.position.y)],
+      meshes: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, fps, yaw: this.yaw });
+    this.host.dataset.actionsExecuted = String(this.runtime.actionCount);
+  }
+
+  private animate = (time: number) => {
+    const dt = Math.min((time - (this.last || time)) / 1000, 0.05);
+    this.last = time;
+    if (this.keys.has('ArrowLeft')) this.yaw += dt * 1.6;
+    if (this.keys.has('ArrowRight')) this.yaw -= dt * 1.6;
+    const forward = Number(this.keys.has('KeyW') || this.keys.has('ArrowUp')) - Number(this.keys.has('KeyS') || this.keys.has('ArrowDown'));
+    const side = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'));
+    const direction = new THREE.Vector3(side * Math.cos(this.yaw) - forward * Math.sin(this.yaw), 0,
+      -side * Math.sin(this.yaw) - forward * Math.cos(this.yaw));
+    const step = (this.keys.has('ShiftLeft') ? 700 : 350) * dt;
+    if (direction.lengthSq()) {
+      direction.normalize();
+      const delta = direction.multiplyScalar(step), next = this.camera.position.clone().add(delta);
+      let crossed = false;
+      if (time > this.portalCooldown) for (const portal of this.portals) {
+        if (this.visible(portal) && crossesPortal(this.camera.position, next, portal.matrixWorld) && this.destination(portal.userData.node)) {
+          this.camera.position.copy(next); this.travel(portal); crossed = true; break;
+        }
+      }
+      if (!crossed) {
+        for (const axis of [new THREE.Vector3(delta.x, 0, 0), new THREE.Vector3(0, 0, delta.z)]) {
+          if (this.clearPath(axis)) this.camera.position.add(axis);
+        }
+      }
+    }
+    if (this.walking) this.floor(false, dt);
+    else this.camera.position.y += (Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))) * step;
+    this.runtime.tick(dt, this.camera.position);
+    this.root.updateMatrixWorld(true);
+    this.orient();
+    this.camera.updateMatrixWorld(true);
+    if (++this.renderedFrames % 3 === 0) this.renderPortals();
+    this.animatePeers(dt, time);
+    this.backgroundRoot.position.copy(this.camera.position);
+    this.renderer.clear();
+    this.renderer.render(this.backgroundScene, this.camera);
+    this.renderer.clearDepth();
+    this.renderer.render(this.scene, this.camera);
+    if (time - this.lastStats > 350) {
+      this.emitStats(dt > 0 ? Math.round(1 / dt) : 0);
+      this.lastStats = time;
+    }
+    this.frameId = requestAnimationFrame(this.animate);
+  };
+
+  dispose() {
+    cancelAnimationFrame(this.frameId);
+    this.abort.abort();
+    this.observer.disconnect();
+    this.geometryCache.forEach(value => value.dispose());
+    this.materialCache.forEach(value => { if (value.map instanceof THREE.CanvasTexture) value.map.dispose(); value.dispose(); });
+    this.textures.forEach(value => value.dispose());
+    this.portalMaterials.forEach(value => value.dispose());
+    this.portalTargets.forEach(value => value.dispose());
+    this.extraMaterials.forEach(value => value.dispose());
+    this.extraTextures.forEach(value => value.dispose());
+    this.setPeers([], null);
+    this.renderer.dispose();
+    this.renderer.domElement.remove();
+  }
+}
