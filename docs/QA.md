@@ -1,6 +1,6 @@
 # QA inventory
 
-The first inventory and results below describe v0.1. Current v0.2 checks and
+The first inventory and results below describe v0.1. Current v0.3 checks and
 remaining limitations are recorded at the end of this file.
 
 Initial view: the full player frame, 3D scene, navigation, room name, local-only
@@ -89,3 +89,44 @@ The provided archive contains client assets rather than an original server;
 the new guest room server is independent and keeps chat history in memory.
 Avatars use original images with simplified gestures, not the original
 articulated skeletons. See FEATURES.md for the complete remaining scope.
+
+## Results — v0.3
+
+- All 23 Playwright tests passed in 6.4 minutes in Docker Chromium, including
+  the complete previous regression suite, every prepared world's default room,
+  and all 25 Ground Zero rooms. The software WebGL renderer is CPU intensive.
+- All 16 importer tests passed. New coverage includes actual Avatar Gallery,
+  Dressing Room, AnimalHouse, Worlds Center and BowieWorld streams; local world
+  reference resolution; collision-free object IDs; nested content.zip traversal
+  bounds and external-file precedence; explicit RWX double-sided materials;
+  and actual RIFF audio generated from an original MIDI file.
+- TypeScript and the Vite production build passed; npm audit reported zero
+  vulnerabilities. Build output includes the generated public resources.
+- Imported the default set of 16 worlds, 271 rooms, 23,896 objects, 183 static
+  model entries, 1,854 decoded texture resources and 23 resolved audio resources.
+  Of 598 archive world files, 555 are readable by the current format reader;
+  only the prepared default set was exercised in the browser. The other files
+  remain listed with compatibility status or a precise format error.
+- Cross-world checks follow original portal 278 from Ground Zero's AvatarEnter
+  to Avatar Gallery's ENTRANCEhallway, then use history, bookmarks and the world
+  catalogue. Room chat remains separated when a browser enters GroundZero14.
+- The MIDI test validates the actual WAV bytes, starts playback through an
+  explicit button, observes increasing media time, changes the native volume,
+  pauses playback, and verifies cleanup on a world change. The explicit play
+  step fixed a source-update/playback race found during the first test run.
+- Worlds Center's real AnimatingDoor data is tested for proximity-driven frame
+  changes, its original open sound, and closing when the player leaves.
+- Multi-browser tests cover emoji delivery, hiding messages locally by name,
+  persisted chat height/mute preferences, and restoring hidden messages after
+  unmuting. Original public/private messaging checks still pass.
+- Reviewed world-catalogue, Atlantis, Reception, audio settings and mobile
+  screenshots. Nested asset support restores previously missing skies and many
+  other textures. Single-sided RWX rendering prevents the interior of a nearby
+  decorative shell from covering the entire Atlantis spawn view.
+
+Known limits remain: original skeletons, clothing, editor/export, accounts,
+friends/mail, voice/video, exact lighting/physics/mirrors and all-world visual
+parity. Sound attenuation through rooms and CD playback are not reproduced.
+Local ignore uses a display name, not an authenticated identity. Browser
+MIDI uses the Freepats instrument set rather than the original Windows synth.
+See COMPARISON.md and FEATURES.md; no claim of a complete 1922a11 port is made.

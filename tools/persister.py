@@ -157,8 +157,8 @@ class Persister:
                 key = self.string() if self.b() else self.obj()
                 entries.append([key, self.obj()])
             o["entries"] = entries
-        elif name in ("Room", "WrStaircase"):
-            if name == "WrStaircase":
+        elif name in ("Room", "WrStaircase", "WrRamp"):
+            if name in ("WrStaircase", "WrRamp"):
                 self.read("Room", o)
                 o["stairSlope"] = self.f()
                 return
@@ -197,9 +197,77 @@ class Persister:
             if o["texture"] is None:
                 o["embeddedTexture"] = self.maybe()
         elif name == "Surface":
-            self.ver(name, (1,))
+            v = self.ver(name, (0, 1))
             self.read("WObject", o)
-            o["material"] = self.obj()
+            o["material"] = self.obj() if v == 1 else self.maybe()
+        elif name == "WearWall":
+            v = self.ver(name, (0, 1, 2))
+            self.read("Rect", o)
+            if v < 2:
+                self.string()
+            if v == 0:
+                self.string()
+        elif name == "WearAction":
+            v = self.ver(name, (0, 1))
+            self.read("Action", o)
+            if v == 0:
+                self.i(); self.i(); self.i()
+            self.fields(o, "wearValue limb", self.string)
+        elif name == "NotifyScriptAction":
+            self.ver(name, (1,))
+            self.read("Action", o)
+            o["scriptMessage"] = self.string()
+        elif name == "SetPoint3Action":
+            self.ver(name, (1,))
+            self.read("SlidePropertyAction", o)
+            o["valuePoint"] = self.maybe()
+        elif name == "Polygon":
+            self.ver(name, (0,))
+            self.read("Surface", o)
+            o["vertices"] = [self.f() for _ in range(self.count())]
+            if len(o["vertices"]) % 5:
+                self.fail("Invalid Polygon vertex stride")
+        elif name == "WebPageWall":
+            v = self.ver(name, (1, 2, 3))
+            self.read("Rect", o)
+            self.fields(o, "destination pageTexture", self.string)
+            self.i(); self.i(); self.b(); self.b()
+            self.i(); self.i(); self.i(); self.b(); self.b()
+            if v >= 2:
+                self.string()
+            if v >= 3:
+                self.string()
+        elif name == "Hologram":
+            v = self.ver(name, (2, 3, 4, 5, 6))
+            if v >= 5:
+                o["scaleDistance"] = self.f()
+            self.read("Surface", o)
+            o["movie"] = self.string()
+            if o["movie"] is None:
+                if self.b():
+                    o["embeddedMovie"] = self.obj()
+                elif v >= 3 and self.b():
+                    o["images"] = self.vector()
+        elif name == "Camera":
+            v = self.ver(name, (0, 1, 2))
+            self.read("WObject", o)
+            if v == 1:
+                self.f(); self.obj(); self.obj()
+        elif name == "MontyDoor":
+            self.ver(name, (0,))
+            self.read("Portal", o)
+            o["setsAvatar"] = self.b()
+            self.fields(o, "avatarUrl description viewUrl viewName", self.string)
+        elif name == "AnimatingDoor":
+            self.ver(name, (0,))
+            self.read('Portal', o)
+            o['frames'] = self.string()
+            o['perFrame'] = self.f()
+            self.fields(o, 'start end', self.obj)
+            self.fields(o, 'openSound closeSound', self.string)
+        elif name == "TwoWayPortal":
+            self.ver(name, (0,))
+            self.read("Portal", o)
         elif name == "Rect":
             v = self.ver(name, (2, 3, 4))
             self.read("Surface", o)
@@ -220,7 +288,20 @@ class Persister:
                 for _ in range(4):
                     self.maybe()
         elif name == "Portal":
-            v = self.ver(name, (8, 9))
+            v = self.ver(name, (6, 7, 8, 9))
+            if v < 8:
+                self.read("WObject", o)
+                if self.b():
+                    o["flags"] |= 4
+                o["farPortalName"] = self.string()
+                o["farPortal"] = self.maybe()
+                self.fields(o, "farWorld farRoom", self.string)
+                o["farPosition"] = [self.f() for _ in range(3)]
+                o["farAngle"] = self.f()
+                cover, download = self.maybe(), self.maybe()
+                o["material"] = cover if cover is not None else download
+                o["farSideIsPortal"] = self.b()
+                return
             self.read("Rect", o)
             o["farSideIsPortal"] = self.b()
             if v >= 9:
@@ -276,6 +357,74 @@ class Persister:
                 self.fields(o, "start end", self.obj)
         elif name == "RPAction":
             self.read("Action", o)
+        elif name == "DiffRoomSensor":
+            self.ver(name, (0,))
+            self.read("Sensor", o)
+        elif name == "SetPropertyAction":
+            v = self.ver(name, (1, 2, 3, 4))
+            self.read("Action", o)
+            o["target"] = self.obj() if v == 1 else self.maybe()
+            if v >= 4:
+                self.fields(o, "targetRoom targetName", self.string)
+            o["property"] = self.string()
+            if v >= 3:
+                o["parameter"] = self.string()
+        elif name in ("SetStringAction", "SetBooleanAction", "SetFloatAction"):
+            v = self.ver(name, (1, 2) if name == "SetFloatAction" else (1,))
+            self.read("SetPropertyAction", o) if v == 1 else self.read("SlidePropertyAction", o)
+            o["value"] = self.f() if name == "SetFloatAction" else (self.b() if name == "SetBooleanAction" else self.string())
+        elif name == "SlidePropertyAction":
+            self.ver(name, (1,))
+            self.read("SetPropertyAction", o)
+            o["duration"] = self.f()
+        elif name == "CDPlayerAction":
+            v = self.ver(name, (1, 2))
+            self.read("Action", o)
+            self.fields(o, "artist title hash", self.string)
+            self.i(); self.i()
+            if v >= 2:
+                self.b()
+        elif name == "AdvancingAction":
+            v = self.ver(name, (0, 1))
+            self.read("Action", o)
+            o["actions"] = self.vector()
+            o["nextAction"] = self.i()
+            if v >= 1:
+                o["singleTrigger"] = self.b()
+        elif name == "DPAction":
+            v = self.ver(name, (0, 1, 2))
+            self.read("Action", o)
+            self.fields(o, "loadDistance unloadDistance", self.i)
+            o["state"] = self.maybe() if v >= 2 else self.obj()
+            if v == 0:
+                self.i()
+        elif name == "DPState":
+            self.ver(name, (0,))
+            self.read("SuperRoot", o)
+            o["connections"] = self.vector()
+            o["distance"] = self.i()
+        elif name == "Sound":
+            v = self.ver(name, range(8))
+            if v >= 5:
+                o["playAfterLoading"] = self.b()
+            if v >= 4:
+                self.fields(o, "doorMovement panning attenuate", self.b)
+            if v >= 3:
+                o["hopcount"] = self.i()
+            if v >= 2:
+                self.read("Action", o)
+            o["sound"] = self.string()
+            if v >= 1:
+                self.fields(o, "volume stopDistance", self.f)
+                o["repeat"] = self.i()
+            o["continuous"] = self.b() if v >= 7 else o.get("repeat", 1) < 0
+            if v < 6:
+                o["continuous"] = False
+        elif name == "OpenURLAction":
+            self.ver(name, (0,))
+            self.read("Action", o)
+            o["destination"] = self.string()
+            self.i(); self.i(); self.b(); self.b()
         elif name == "AnimateAction":
             v = self.ver(name, (1, 2, 3))
             self.read("Action", o)
@@ -294,7 +443,7 @@ class Persister:
             self.fields(o, "extentRotation startRotation", self.f)
             if v == 2 or v >= 5:
                 o["killOthers"] = self.b()
-        elif name in ("PosableAction", "PrintAction"):
+        elif name in ("PosableAction", "PrintAction", "TalkAction"):
             self.ver(name, (0,))
             self.read("Action", o)
             o["action"] = self.string()

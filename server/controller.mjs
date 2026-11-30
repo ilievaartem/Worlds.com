@@ -6,8 +6,9 @@ export function httpController(service) {
     let body;
     if (request.method !== 'GET') {
       response.statusCode = 405; body = { error: 'Method not allowed' };
-    } else if (path === '/api/health') body = { status: 'ok', roomCount: service.rooms.length };
+    } else if (path === '/api/health') body = { status: 'ok', roomCount: service.rooms.length, worldCount: service.worlds.length };
     else if (path === '/api/rooms') body = { rooms: service.summary() };
+    else if (path === '/api/worlds') body = { worlds: service.worldSummary(), catalog: service.catalog };
     else { response.statusCode = 404; body = { error: 'Not found' }; }
     response.end(JSON.stringify(body));
   };

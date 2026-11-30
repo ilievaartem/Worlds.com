@@ -1,6 +1,23 @@
 export interface LegacyObject {
   id: number;
   type: string;
+  sourceWorldId?: string;
+  worldId?: string | null;
+  farWorldId?: string | null;
+  vertices?: number[];
+  movie?: string;
+  audioUrl?: string | null;
+  volume?: number;
+  repeat?: number;
+  continuous?: boolean;
+  stopDistance?: number;
+  target?: number;
+  targetName?: string;
+  property?: string;
+  value?: string | boolean | number;
+  perFrame?: number;
+  openSoundUrl?: string | null;
+  closeSoundUrl?: string | null;
   name?: string;
   matrix?: number[];
   flags?: number;
@@ -78,6 +95,7 @@ export interface LegacyObject {
 }
 
 export interface ModelBatch {
+  doubleSided?: boolean;
   positions: number[];
   uvs: number[];
   color: number[];
@@ -93,6 +111,10 @@ export interface ImportReport {
   texturesConverted: number;
   modelsConverted: number;
   modelCount: number;
+  catalogWorlds?: number;
+  importedWorlds?: number;
+  totalRooms?: number;
+  audioConverted?: number;
   limitations: string[];
   issues: { kind: string; source: string; detail: string }[];
 }
@@ -100,7 +122,10 @@ export interface ImportReport {
 export interface WorldData {
   name: string;
   defaultRoom: string;
-  rooms: { id: number; name: string }[];
+  rooms: { id: number; name: string; worldId?: string }[];
+  worlds?: { id: string; name: string; defaultRoom: string; rooms: number[]; report: ImportReport }[];
+  catalog?: { id: string; name: string; status: 'ready' | 'compatible' | 'unsupported'; roomCount?: number; error?: string }[];
+  audioTracks?: { id: string; name: string; worldId: string; url: string }[];
   graph: { root: number; objects: Record<string, LegacyObject>; versions: Record<string, number> };
   models: Record<string, { batches: ModelBatch[]; unsupportedCommands: string[] } | null>;
   report: ImportReport;

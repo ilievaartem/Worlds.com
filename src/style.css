@@ -101,6 +101,27 @@ summary { cursor: pointer; }
 .issue-list span { color: #637360; font-size: 12px; overflow-wrap: anywhere; }
 .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0,0,0,0); white-space: nowrap; border: 0; }
 .menubar { overflow-x: auto; white-space: nowrap; }
+.view-column { min-height: 0; }
+.chat-console { flex-shrink: 0; position: relative; }
+.chat-resize { flex-shrink: 0; height: 7px; cursor: row-resize; touch-action: none; background: repeating-linear-gradient(0deg, #91a799 0 1px, #d1dbce 1px 3px); }
+.chat-resize:focus-visible { outline: 2px solid #1d6758; }
+.emoji-picker { display: flex; gap: 5px; padding: 5px; background: #d0dcc9; border: 1px solid #8eab8b; position: absolute; bottom: 45px; right: 8px; z-index: 5; }
+.emoji-picker button { font-size: 20px; border: 0; background: transparent; padding: 4px; }
+.world-catalog { max-height: 55dvh; overflow-y: auto; margin-top: 16px; }
+.world-card { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; border: 1px solid #afc1a7; padding: 12px; margin-bottom: 8px; background: #d1decb; }
+.world-card > div { flex: 1; min-width: 0; }
+.world-card code, .world-card span { display: block; overflow-wrap: anywhere; font-size: 12px; }
+.world-card button, .settings-panel button { background: #c0d2b5; border: 2px outset #e9efdf; padding: 8px 12px; color: #244c38; }
+.world-card details { margin: 0; max-width: 100%; font-size: 12px; }
+.world-card details p { overflow-wrap: anywhere; }
+.world-unsupported { background: #ddd9c8; }
+.catalog-search, .settings-panel label { display: flex; flex-direction: column; gap: 6px; margin: 14px 0; }
+.catalog-search input, .settings-panel select { padding: 8px; border: 1px solid #92ac8a; background: #f0f5e9; font-size: 14px; min-width: 0; }
+.settings-panel input[type="range"] { width: 100%; min-height: 32px; accent-color: #27674d; }
+.player-actions { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; }
+.world-brand div { min-width: 0; }
+.world-brand div > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 145px; }
+.destination-list button:disabled { opacity: .55; cursor: default; }
 .menubar button { flex-shrink: 0; }
 .history-buttons { display: flex; gap: 3px; }
 .history-buttons button { width: 29px; height: 28px; border: 2px outset #ecf0e9; background: #d5dfd4; font-size: 22px; line-height: 20px; }

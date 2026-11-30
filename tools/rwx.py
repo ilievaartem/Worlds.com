@@ -19,10 +19,11 @@ def convert_rwx(text, texture_resolver):
     matrix = IDENTITY[:]
     stack, clumps, vertices = [], [], []
     color, texture, opacity = [1, 1, 1], None, 1
+    double_sided = False
     batches = {}
     unsupported = set()
     ignored = {"modelbegin", "modelend", "tag", "hints", "addhint", "lightsampling",
-               "geometrysampling", "texturemodes", "materialmodes", "ambient",
+               "geometrysampling", "texturemodes", "ambient",
                "diffuse", "specular", "surface", "jointtransformbegin",
                "jointtransformend", "identityjoint"}
     for line_no, line in enumerate(text.splitlines(), 1):
@@ -31,12 +32,12 @@ def convert_rwx(text, texture_resolver):
             continue
         op, args = words[0].lower(), words[1:]
         if op == "clumpbegin":
-            clumps.append((vertices, matrix[:], color[:], texture, opacity))
+            clumps.append((vertices, matrix[:], color[:], texture, opacity, double_sided))
             vertices = []
         elif op == "clumpend":
             if not clumps:
                 raise ValueError(f"Unmatched ClumpEnd at line {line_no}")
-            vertices, matrix, color, texture, opacity = clumps.pop()
+            vertices, matrix, color, texture, opacity, double_sided = clumps.pop()
         elif op == "transformbegin":
             stack.append(matrix[:])
         elif op == "transformend":
@@ -62,6 +63,8 @@ def convert_rwx(text, texture_resolver):
             color = list(map(float, args[:3]))
         elif op == "opacity":
             opacity = float(args[0])
+        elif op == 'materialmodes':
+            double_sided = 'double' in [a.lower() for a in args]
         elif op == "texture":
             name = args[0].strip('"') if args else "NULL"
             texture = None if name.lower() == "null" else texture_resolver(name)
@@ -73,9 +76,9 @@ def convert_rwx(text, texture_resolver):
             indices = indices[:count]
             if any(i < 1 or i > len(vertices) for i in indices):
                 raise ValueError(f"Invalid vertex reference at line {line_no}")
-            key = (texture, tuple(color), opacity)
+            key = (texture, tuple(color), opacity, double_sided)
             batch = batches.setdefault(key, {"texture": texture, "color": color[:],
-                                             "opacity": opacity, "positions": [], "uvs": []})
+                                             "opacity": opacity, 'doubleSided': double_sided, "positions": [], "uvs": []})
             for j in range(1, len(indices) - 1):
                 for i in (indices[0], indices[j], indices[j + 1]):
                     xyz, uv = vertices[i - 1]

@@ -1,15 +1,19 @@
 """Format tests plus regression checks against the user's read-only archive."""
 import json
+import io
 import math
 import os
 from pathlib import Path
 import struct
 import unittest
 import zipfile
+import tempfile
 
 from persister import FormatError, Persister
 from rwx import convert_rwx
 from lzh2 import sequential_lzh2
+from catalog import resolve_world, namespace_graph
+from import_world import Importer
 
 
 def string(value):
@@ -22,6 +26,44 @@ def header():
 
 
 class FormatTests(unittest.TestCase):
+    def test_nested_content_is_read_in_place_and_cannot_escape_its_world(self):
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, 'w') as bundle:
+            bundle.writestr('tex/missing.cmp', b'nested resource')
+            bundle.writestr('tex/existing.cmp', b'shadowed')
+            bundle.writestr('../outside.txt', b'escape')
+        outer = io.BytesIO()
+        with zipfile.ZipFile(outer, 'w') as archive:
+            archive.writestr('worldplayer.exe/Test/content.zip', inner.getvalue())
+            archive.writestr('worldplayer.exe/Test/tex/existing.cmp', b'original resource')
+        with zipfile.ZipFile(outer) as archive, tempfile.TemporaryDirectory() as directory:
+            importer = Importer(archive, Path(directory))
+            importer.mount_content('worldplayer.exe/Test')
+            self.assertEqual(importer.read('worldplayer.exe/Test/tex/missing.cmp'), b'nested resource')
+            self.assertEqual(importer.read('worldplayer.exe/Test/tex/existing.cmp'), b'original resource')
+            self.assertIsNone(importer.resolve('home:outside.txt', 'worldplayer.exe/Test'))
+            self.assertFalse(list(Path(directory).rglob('*.cmp')))
+        
+    def test_local_world_resolution_is_case_insensitive_and_rejects_external_paths(self):
+        paths = ['GroundZero/groundzero.world', 'AvatarGallery/avatar.world', 'City/city.world']
+        self.assertEqual(resolve_world('rel:home:/avatargallery/avatar.world', paths[0], paths), paths[1])
+        self.assertEqual(resolve_world('../City/city.world', paths[0], paths), paths[2])
+        for invalid in ['https://example.com/City/city.world', 'file:C:/City/city.world', 'home:../../City/city.world']:
+            self.assertIsNone(resolve_world(invalid, paths[0], paths))
+
+    def test_world_namespaces_remap_references_without_changing_coordinates_or_values(self):
+        graph = {'root': 1, 'objects': {1: {'id': 1, 'type': 'World', 'rooms': 2}, 2: {'id': 2, 'type': 'Hashtable', 'entries': [['Reception', 3]]},
+            3: {'id': 3, 'type': 'Room', 'spawn': 4, 'actions': [5], 'matrix': [1,2,3], 'target': 4},
+            4: {'id': 4, 'type': 'Point3', 'xyz': [1,2,3]}, 5: {'id': 5, 'type': 'SetFloatAction', 'value': 3, 'target': 3}}}
+        result = namespace_graph(graph, 1000)
+        self.assertEqual(result['root'], 1001)
+        self.assertEqual(result['objects'][1002]['entries'], [['Reception', 1003]])
+        self.assertEqual(result['objects'][1003]['spawn'], 1004)
+        self.assertEqual(result['objects'][1003]['actions'], [1005])
+        self.assertEqual(result['objects'][1004]['xyz'], [1,2,3])
+        self.assertEqual(result['objects'][1005]['value'], 3)
+        self.assertEqual(graph['objects'][3]['spawn'], 4)
+
     def test_bad_indexed_mov_bounds_are_rejected(self):
         data = bytearray(40)
         data[:4] = b'LzH2'
@@ -71,9 +113,35 @@ ModelEnd'''
         with self.assertRaisesRegex(ValueError, 'Invalid vertex reference'):
             convert_rwx('ClumpBegin\nVertex 0 0 0\nTriangle 1 2 3\nClumpEnd', lambda n: None)
 
+    def test_rwx_explicit_double_sided_material_does_not_change_other_faces(self):
+        value = convert_rwx('ClumpBegin\nVertex 0 0 0\nVertex 1 0 0\nVertex 0 1 0\nTriangle 1 2 3\nMaterialModes Double\nTriangle 1 3 2\nClumpEnd', lambda n: None)
+        self.assertEqual([b['doubleSided'] for b in value['batches']], [False, True])
+
 
 @unittest.skipUnless(Path('/input/client.zip').exists(), 'Run in the importer Docker service for archive checks')
 class ArchiveRegressionTests(unittest.TestCase):
+    def test_extended_original_world_streams_are_consumed_exactly(self):
+        with zipfile.ZipFile('/input/client.zip') as archive:
+            for world in ['AvatarGallery/avatar.world', 'AnimalHouse/AnimalHouse.world', 'WorldsChat/hub22.world', 'DressingRoom/dressingroom.world', 'BowieWorld/bowieworld.world']:
+                with self.subTest(world=world):
+                    data = archive.read('worldplayer.exe/' + world)
+                    reader = Persister(data)
+                    graph = reader.parse()
+                    self.assertEqual(reader.pos, len(data))
+                    self.assertEqual(graph['objects'][graph['root']]['type'], 'World')
+
+    def test_catalogue_has_unique_rooms_valid_references_and_real_audio(self):
+        data = json.loads(Path('/app/public/imported/world.json').read_text())
+        self.assertEqual(len(data['catalog']), 598)
+        self.assertGreaterEqual(len(data['worlds']), 16)
+        ids = [r['id'] for r in data['rooms']]
+        self.assertEqual(len(ids), len(set(ids)))
+        for obj in data['graph']['objects'].values():
+            for ref in obj.get('children', []):
+                self.assertIn(str(ref), data['graph']['objects'])
+        midi = next(t for t in data['audioTracks'] if t['id'].lower().endswith('.mid'))
+        self.assertEqual((Path('/app/public') / midi['url'].lstrip('/')).read_bytes()[:4], b'RIFF')
+
     def test_indexed_penguin_mov_preserves_compressed_payload(self):
         with zipfile.ZipFile('/input/client.zip') as archive:
             data = archive.read('worldplayer.exe/AvatarGallery/tex/penguinm.mov')

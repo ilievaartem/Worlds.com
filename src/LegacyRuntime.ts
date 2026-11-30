@@ -7,6 +7,7 @@ type Bindings = {
   message: (text: string) => void;
   avatar: () => void;
   external: (url: string) => void;
+  sound?: (action: LegacyObject) => void;
 };
 type Job = { id: number; owner?: number; runner: Generator<void> };
 
@@ -18,6 +19,7 @@ export class LegacyRuntime {
   private inside = new Set<number>();
   private clock = 0;
   private generation = 0;
+  private doors = new Map<number, { state: number; frame: number; inside: boolean }>();
   enabled = true;
   actionCount = 0;
 
@@ -32,6 +34,7 @@ export class LegacyRuntime {
   enter(nodes: Map<number, THREE.Object3D>) {
     this.generation++;
     this.nodes = nodes; this.jobs = []; this.inside.clear(); this.clock = 0;
+    this.doors.clear();
     for (const [id] of nodes) {
       const value = this.get(id)!;
       for (const handlerId of value.handlers ?? []) {
@@ -115,9 +118,20 @@ export class LegacyRuntime {
       target.visible = action.targetVisible ?? true;
       target.userData.bumpable = action.targetBumpable ?? true;
     } else if (action.type === 'TeleportAction') this.bindings.teleport(action);
-    else if (action.type === 'PrintAction') this.bindings.message(action.action ?? '');
+    else if (['PrintAction', 'TalkAction'].includes(action.type)) this.bindings.message(action.action ?? '');
     else if (action.type === 'SelectAvatarAction') this.bindings.avatar();
-    else if (action.type === 'SendURLAction' && action.destination) this.bindings.external(action.destination);
+    else if (['SendURLAction', 'OpenURLAction'].includes(action.type) && action.destination) this.bindings.external(action.destination);
+    else if (action.type === 'Sound') this.bindings.sound?.(action);
+    else if (action.type === 'AdvancingAction' && action.actions?.length) {
+      const index = (action as LegacyObject & { nextAction?: number }).nextAction ?? 0;
+      yield* this.run(action.actions[index % action.actions.length], depth + 1, seen);
+      (action as LegacyObject & { nextAction: number }).nextAction = (index + 1) % action.actions.length;
+    } else if (['SetBooleanAction', 'SetStringAction'].includes(action.type)) {
+      const object = this.nodes.get(action.target ?? -1) ?? [...this.nodes.values()].find(v => v.name === action.targetName);
+      if (object && action.property?.toLowerCase() === 'visible' && typeof action.value === 'boolean') object.visible = action.value;
+      if (object && action.property?.toLowerCase() === 'bumpable' && typeof action.value === 'boolean') object.userData.bumpable = action.value;
+      if (object && ['texture', 'textureurl'].includes(action.property?.toLowerCase() ?? '') && typeof action.value === 'string' && action.value.startsWith('/imported/')) this.bindings.texture(object, action.value);
+    }
     // PosableAction needs the original articulated skeleton/animation decoder.
   }
 
@@ -125,6 +139,24 @@ export class LegacyRuntime {
     if (!this.enabled) return;
     this.clock += dt * 1000;
     for (const [id, object] of this.nodes) {
+      const value = this.get(id)!;
+      if (value.type === 'AnimatingDoor') {
+        object.updateWorldMatrix(true, false);
+        const local = camera.clone().applyMatrix4(object.matrixWorld.clone().invert());
+        const inside = new THREE.Box3().setFromPoints([this.vector(value.start), this.vector(value.end)]).containsPoint(local);
+        const door = this.doors.get(id) ?? { state: 0, frame: -1, inside: false };
+        const frames = value.frameUrls ?? [];
+        const duration = Math.max(.1, (value.perFrame ?? 100) * Math.max(1, frames.length - 2) / 1000);
+        door.state = THREE.MathUtils.clamp(door.state + (inside ? dt : -dt) / duration, 0, 1);
+        const frame = Math.round(door.state * Math.max(0, frames.length - 1));
+        if (frames.length && frame !== door.frame) { this.bindings.texture(object, frames[frame]); door.frame = frame; }
+        object.userData.doorOpen = door.state > .95;
+        if (inside !== door.inside) {
+          const url = inside ? value.openSoundUrl : value.closeSoundUrl;
+          if (url) this.bindings.sound?.({ id: -id * 2 - Number(inside), type: 'Sound', audioUrl: url, volume: 1, repeat: 1 });
+        }
+        door.inside = inside; this.doors.set(id, door);
+      }
       for (const handlerId of this.get(id)?.handlers ?? []) {
         const handler = this.get(handlerId);
         if (handler?.type === 'SpinBehavior') {

@@ -57,3 +57,23 @@ test('an original proximity zone opens its original sliding door', () => {
   expect(door.matrix.toArray()).not.toEqual(original);
   expect(runtime.actionCount).toBeGreaterThan(0);
 });
+
+test('original Worlds Center animated doors change frames and emit their own sounds', () => {
+  const { nodes, root } = roomNodes('hub_center');
+  const frames: string[] = [], sounds: string[] = [];
+  const runtime = new LegacyRuntime(world, { texture: (_, url) => frames.push(url), teleport: () => {}, message: () => {}, avatar: () => {}, external: () => {}, sound: action => { if (action.audioUrl) sounds.push(action.audioUrl); } });
+  runtime.enter(nodes);
+  const doorId = [...nodes.keys()].find(id => world.graph.objects[id].type === 'AnimatingDoor' && (world.graph.objects[id].frameUrls?.length ?? 0) > 1 && world.graph.objects[id].openSoundUrl)!;
+  expect(doorId).toBeDefined();
+  const door = nodes.get(doorId)!, original = world.graph.objects[doorId];
+  root.updateMatrixWorld(true);
+  const start = world.graph.objects[original.start!].xyz!, end = world.graph.objects[original.end!].xyz!;
+  const camera = new THREE.Vector3().fromArray(start).add(new THREE.Vector3().fromArray(end)).multiplyScalar(.5).applyMatrix4(door.matrixWorld);
+  runtime.tick(5, camera);
+  expect(door.userData.doorOpen).toBe(true);
+  expect(frames).toContain(original.frameUrls!.at(-1));
+  expect(sounds).toContain(original.openSoundUrl);
+  runtime.tick(5, camera.addScalar(100_000));
+  expect(door.userData.doorOpen).toBe(false);
+  expect(frames.at(-1)).toBe(original.frameUrls![0]);
+});

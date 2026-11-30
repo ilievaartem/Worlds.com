@@ -16,6 +16,7 @@ from PIL import Image, ImageDraw
 from persister import Persister
 from rwx import convert_rwx
 from lzh2 import sequential_lzh2
+from catalog import resolve_world, namespace_graph
 
 ROOT = "worldplayer.exe/"
 MAX_ASSET_BYTES = 32 * 1024 * 1024
@@ -25,24 +26,51 @@ class Importer:
     def __init__(self, archive, output):
         self.zip = archive
         self.names = {n.lower(): n for n in archive.namelist()}
+        self.sources = {}
+        self.content_archives = []
+        self.mounted = set()
         self.output = output
         self.texture_cache, self.model_cache = {}, {}
+        self.audio_cache = {}
+        self.world_textures = set()
         self.issues = []
         (output / "textures").mkdir(parents=True, exist_ok=True)
         (output / "ui").mkdir(exist_ok=True)
+        (output / "audio").mkdir(exist_ok=True)
 
     def read(self, path):
         entry = self.names.get(path.lower())
         if entry is None:
             raise FileNotFoundError(path)
-        if self.zip.getinfo(entry).file_size > MAX_ASSET_BYTES:
+        archive, member = self.sources.get(entry, (self.zip, entry))
+        if archive.getinfo(member).file_size > MAX_ASSET_BYTES:
             raise ValueError(f"Asset exceeds {MAX_ASSET_BYTES} bytes: {path}")
-        return self.zip.read(entry)
+        return archive.read(member)
+
+    def mount_content(self, base):
+        if base in self.mounted:
+            return
+        self.mounted.add(base)
+        path = self.names.get((base + '/content.zip').lower())
+        if not path:
+            return
+        archive = zipfile.ZipFile(io.BytesIO(self.read(path)))
+        self.content_archives.append(archive)
+        for info in archive.infolist():
+            member = info.filename.replace('\\', '/')
+            logical = posixpath.normpath(posixpath.join(base, member))
+            if info.is_dir() or not logical.startswith(base + '/') or info.file_size > MAX_ASSET_BYTES:
+                continue
+            if logical.lower() not in self.names:
+                self.names[logical.lower()] = logical
+                self.sources[logical] = (archive, info.filename)
 
     def resolve(self, name, base):
         name = name.replace("\\", "/")
+        while name.lower().startswith("rel:"):
+            name = name[4:]
         if name.startswith("home:"):
-            path = ROOT + name[5:]
+            path = ROOT + name[5:].lstrip('/')
         elif re.match(r"^[A-Za-z][\w+.-]*:", name):
             return None
         else:
@@ -50,10 +78,46 @@ class Importer:
         if not path.lower().startswith(ROOT):
             return None
         candidates = [path, posixpath.join(base, "tex", name), ROOT + name]
+        # Bundles sometimes rename a top-level world folder (action → ActionWorld).
+        # Only try that world's own resource suffix; never choose a global basename.
+        suffix = name[5:].lstrip('/') if name.lower().startswith('home:') else name
+        if '/' in suffix:
+            candidates.append(posixpath.join(base, suffix.split('/', 1)[1]))
         for candidate in candidates:
             if candidate.lower() in self.names:
                 return self.names[candidate.lower()]
         return None
+
+    def audio(self, name, base):
+        path = self.resolve(name, base)
+        if path is None:
+            self.issue('missing-audio', name, base)
+            return None
+        if path in self.audio_cache:
+            return self.audio_cache[path]
+        self.audio_cache[path] = None
+        try:
+            data = self.read(path)
+            extension = posixpath.splitext(path)[1].lower()
+            if extension not in ('.wav', '.mp3', '.ogg', '.mid', '.midi'):
+                raise ValueError('Unsupported local audio format')
+            digest = hashlib.sha256(data).hexdigest()[:20]
+            target = self.output / 'audio' / (digest + ('.wav' if extension in ('.mid', '.midi') else extension))
+            if extension in ('.mid', '.midi'):
+                with tempfile.TemporaryDirectory() as directory:
+                    source = Path(directory) / 'source.mid'
+                    source.write_bytes(data)
+                    subprocess.run(['timidity', '-c', '/etc/timidity/timidity.cfg', '-Ow', '-s', '22050', '-o', str(target), str(source)],
+                                   check=True, capture_output=True, timeout=40)
+                if target.stat().st_size > 64 * 1024 * 1024:
+                    target.unlink()
+                    raise ValueError('Rendered MIDI exceeds 64 MiB')
+            else:
+                target.write_bytes(data)
+            self.audio_cache[path] = '/imported/audio/' + target.name
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            self.issue('audio-decode', path, exc)
+        return self.audio_cache[path]
 
     def issue(self, kind, source, detail):
         self.issues.append({"kind": kind, "source": source, "detail": str(detail)[:800]})
@@ -63,12 +127,25 @@ class Importer:
             return None
         key = (base, name)
         if key in self.texture_cache:
+            if self.texture_cache[key]:
+                self.world_textures.add(self.texture_cache[key])
             return self.texture_cache[key]
         self.texture_cache[key] = None
         selector = re.search(r"((?:\d+[shv]\*)+)(\.[^.]+)$", name)
         options = dict((axis, int(n)) for n, axis in re.findall(r"(\d+)([shv])\*", selector[1])) if selector else {}
         actual_name = name[:selector.start()] + selector[2] if selector else name
         path = self.resolve(actual_name, base)
+        if selector and path is None:
+            # f22v*.mov can mean file f2.mov with a 2-row selector, not f.mov
+            # with 22 rows. Resolve the ambiguity against actual archive members.
+            for start in range(selector.start() + 1, selector.end()):
+                candidate = re.fullmatch(r'((?:\d+[shv]\*)+)(\.[^.]+)', name[start:])
+                if candidate:
+                    candidate_options = dict((axis, int(n)) for n, axis in re.findall(r'(\d+)([shv])\*', candidate[1]))
+                    found = self.resolve(name[:start] + candidate[2], base)
+                    if found and all(1 <= candidate_options.get(axis, 1) <= 16 for axis in ('h', 'v')):
+                        path, options = found, candidate_options
+                        break
         if path is None:
             self.issue("missing-texture", name, base)
             return None
@@ -109,6 +186,8 @@ class Importer:
             self.texture_cache[key] = "/imported/" + filename
         except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
             self.issue("texture-decode", path, exc)
+        if self.texture_cache[key]:
+            self.world_textures.add(self.texture_cache[key])
         return self.texture_cache[key]
 
     def model(self, name, base):
@@ -133,39 +212,52 @@ class Importer:
             self.issue("model-decode", path, exc)
         return self.model_cache[key]
 
-    def run(self, world):
+    def compile_world(self, world):
+        self.world_textures = set()
         path = ROOT + world
         data = self.read(path)
         graph = Persister(data).parse()
         objects = graph["objects"]
         base = posixpath.dirname(path)
+        self.mount_content(base)
         models = {}
+        issue_start = len(self.issues)
         for obj in objects.values():
             if obj["type"] == "Material" and obj.get("texture"):
                 obj["textureUrl"] = self.texture(obj["texture"], base)
             if obj["type"] in ("Shape", "PosableShape") and obj.get("url"):
                 if obj["url"] not in models:
                     models[obj["url"]] = self.model(obj["url"], base)
-            if obj["type"] == "AnimateAction":
+            if obj["type"] in ("AnimateAction", "AnimatingDoor"):
                 obj["frameUrls"] = [url for name in (obj.get("frames") or "").split()
                                     if (url := self.texture(name.lstrip('/'), base))]
+            if obj['type'] == 'Hologram' and obj.get('movie'):
+                obj['textureUrl'] = self.texture(obj['movie'], base)
+            if obj['type'] == 'Sound' and obj.get('sound'):
+                obj['audioUrl'] = self.audio(obj['sound'], base)
+            if obj['type'] == 'AnimatingDoor':
+                for key in ('openSound', 'closeSound'):
+                    if obj.get(key):
+                        obj[key + 'Url'] = self.audio(obj[key], base)
+            if obj['type'] == 'WebPageWall':
+                self.issue('web-page', world, 'Embedded web content is not executed; only the original link is offered')
             if "matrix" in obj:
                 # RenderWare stores 3x4 affine data in padded 4x4 records.
                 # The fourth element in each row is unused native memory.
                 for idx in (3, 7, 11):
                     obj["matrix"][idx] = 0
                 obj["matrix"][15] = 1
-        rooms = [o for o in objects.values() if o["type"] in ("Room", "WrStaircase")]
+        rooms = [o for o in objects.values() if o["type"] in ("Room", "WrStaircase", "WrRamp")]
         world_obj = objects[graph["root"]]
         avatars = []
-        for avatar_id, label, asset in [
+        for avatar_id, label, asset in ([
             ("penguin", "Пінгвін", "penguinm.mov"),
             ("pengo", "Пінго", "pengom.mov"),
             ("bear", "Ведмідь", "bearm.mov"),
             ("bigfoot", "Бігфут", "bigfootm.mov"),
             ("bird", "Птах", "birdiem.mov"),
             ("boxman", "Коробка", "boxmanm.mov"),
-        ]:
+        ] if not getattr(self, '_avatars_done', False) else []):
             url = self.texture(asset, ROOT + "AvatarGallery/tex")
             if not url:
                 continue
@@ -184,6 +276,7 @@ class Importer:
             avatars.append({"id": avatar_id, "label": label, "url": "/imported/" + filename,
                             "aspect": image.width / image.height,
                             "source": "AvatarGallery/tex/" + asset})
+        self._avatars_done = True
         for name in ("wlogo.gif", "Rtpanel.gif", "Explore.gif", "Friends.gif", "changeav.gif"):
             try:
                 (self.output / "ui" / name).write_bytes(self.read(ROOT + name))
@@ -199,20 +292,91 @@ class Importer:
             "worldFile": world,
             "worldSha256": hashlib.sha256(data).hexdigest(),
             "objectCount": len(objects), "roomCount": len(rooms),
-            "texturesConverted": len(set(v for v in self.texture_cache.values() if v)),
+            "texturesConverted": len(self.world_textures),
             "modelsConverted": sum(v is not None for v in models.values()),
             "modelCount": len(models),
             "limitations": ["Independent local room server; no original servers are contacted",
                             "Only a documented subset of original actions is interpreted",
                             "MOV textures display their first frame; AnimateAction frame lists are exported",
                             "Binary avatars and some texture variants remain unsupported"],
-            "issues": self.issues,
+            "issues": self.issues[issue_start:],
         }
+        tracks = []
+        for entry in self.names.values():
+            if entry.lower().startswith(base.lower() + '/') and entry.lower().endswith(('.wav', '.mp3', '.mid', '.midi')):
+                if (url := self.audio('home:' + entry[len(ROOT):], base)):
+                    tracks.append({'id': entry, 'name': posixpath.basename(entry), 'worldId': world, 'url': url})
+                if len(tracks) >= 2:
+                    break
         manifest = {"name": world_obj.get("name"), "defaultRoom": world_obj.get("defaultRoom"),
                     "rooms": [{"id": r["id"], "name": r["name"]} for r in rooms],
-                    "graph": graph, "models": models, "avatars": avatars, "report": report}
+                    "graph": graph, "models": models, "avatars": avatars, "report": report, 'audioTracks': tracks}
+        report['issues'] = self.issues[issue_start:]
+        return manifest
+
+    def run(self, world, additional=(), all_worlds=False):
+        paths = sorted(n[len(ROOT):] for n in self.zip.namelist() if n.startswith(ROOT) and n.lower().endswith('.world'))
+        world = resolve_world('home:' + world, world, paths)
+        if not world:
+            raise ValueError('Primary world not found in archive')
+        selected = {world.lower(), *(value.lower() for value in additional)}
+        defaults = ['AvatarGallery/avatar.world', 'DressingRoom/dressingroom.world', 'Dcn/dcn.world',
+                    'GroundZero14/groundzero.world', 'Hub/hub.world', 'City/city.world', 'Garden/garden.world',
+                    'Mountain/mountain.world', 'Atlantis/atlantis.world', 'BowieWorld/bowieworld.world',
+                    'WorldsMall/worldsmall.world', 'Tutorial/tutorial.world', 'WorldsChat/hub22.world',
+                    'AnimalHouse/AnimalHouse.world', 'ActionWorld/Action.world']
+        selected.update(value.lower() for value in defaults)
+        manifest = self.compile_world(world)
+        manifest['worlds'], manifest['catalog'] = [], []
+        for index, path in enumerate([world] + [p for p in paths if p != world]):
+            entry = {'id': path, 'name': posixpath.splitext(posixpath.basename(path))[0], 'status': 'compatible'}
+            try:
+                if path != world:
+                    parsed = Persister(self.read(ROOT + path)).parse()
+                    root = parsed['objects'][parsed['root']]
+                    if root['type'] != 'World':
+                        raise ValueError('This file is an object/template rather than a navigable world')
+                    entry['name'] = root.get('name') or entry['name']
+                if not all_worlds and path.lower() not in selected:
+                    manifest['catalog'].append(entry)
+                    continue
+                part = manifest if index == 0 else self.compile_world(path)
+                graph = part['graph'] if index == 0 else namespace_graph(part['graph'], index * 1_000_000)
+                room_list = []
+                for obj in graph['objects'].values():
+                    obj['sourceWorldId'] = path
+                    if obj['type'] in ('Room', 'WrStaircase', 'WrRamp'):
+                        room_list.append({'id': obj['id'], 'name': obj['name'], 'worldId': path})
+                    for key in ('farWorld', 'world'):
+                        if obj.get(key):
+                            obj[key + 'Id'] = resolve_world(obj[key], path, paths)
+                    if index and obj['type'] in ('Shape', 'PosableShape') and obj.get('url'):
+                        original = obj['url']
+                        obj['url'] = path + '::' + original
+                        manifest['models'][obj['url']] = part['models'].get(original)
+                if index:
+                    manifest['graph']['objects'].update(graph['objects'])
+                    manifest['rooms'].extend(room_list)
+                    manifest['audioTracks'].extend(part['audioTracks'])
+                else:
+                    manifest['rooms'] = room_list
+                entry.update(status='ready', name=part['name'], roomCount=len(room_list))
+                manifest['worlds'].append({'id': path, 'name': part['name'], 'defaultRoom': part['defaultRoom'],
+                                           'rooms': [r['id'] for r in room_list], 'report': dict(part['report'])})
+                print(f'Imported {path}: {len(room_list)} rooms', flush=True)
+            except (ValueError, OSError, RecursionError, UnicodeError) as exc:
+                entry.update(status='unsupported', error=str(exc)[:500])
+            manifest['catalog'].append(entry)
+        manifest['report']['catalogWorlds'] = len(manifest['catalog'])
+        manifest['report']['importedWorlds'] = len(manifest['worlds'])
+        manifest['report']['totalRooms'] = len(manifest['rooms'])
+        manifest['report']['audioConverted'] = sum(bool(v) for v in self.audio_cache.values())
+        manifest['report']['totalObjects'] = len(manifest['graph']['objects'])
+        manifest['report']['totalTextures'] = len({v for v in self.texture_cache.values() if v})
+        manifest['report']['totalModels'] = sum(v is not None for v in self.model_cache.values())
         (self.output / "world.json").write_text(json.dumps(manifest, ensure_ascii=False, allow_nan=False), encoding="utf-8")
-        (self.output / "report.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+        report = manifest['report']
+        (self.output / "report.json").write_text(json.dumps({**report, 'worlds': manifest['worlds'], 'catalog': manifest['catalog']}, indent=2, ensure_ascii=False), encoding="utf-8")
         print(json.dumps({k: v for k, v in report.items() if k != "issues"}, indent=2), flush=True)
         print(f"Import issues: {len(self.issues)}; details: public/imported/report.json", flush=True)
 
@@ -222,6 +386,8 @@ if __name__ == "__main__":
     parser.add_argument("archive")
     parser.add_argument("--world", default="GroundZero/groundzero.world")
     parser.add_argument("--output", type=Path, default=Path("public/imported"))
+    parser.add_argument('--include', action='append', default=[], help='Additional archive .world path to import')
+    parser.add_argument('--all-worlds', action='store_true', help='Import resources for every readable world; can be slow and large')
     args = parser.parse_args()
     with zipfile.ZipFile(args.archive) as archive:
-        Importer(archive, args.output).run(args.world)
+        Importer(archive, args.output).run(args.world, args.include, args.all_worlds)

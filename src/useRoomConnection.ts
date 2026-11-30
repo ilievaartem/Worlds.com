@@ -50,6 +50,7 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
 
   useEffect(() => {
     setPlayers([]);
+    setMessages([]);
     const client = socket.current;
     if (client?.readyState === WebSocket.OPEN && roomId !== null) client.send(JSON.stringify({ type: 'join', roomId, name, avatarId }));
   }, [roomId, name, avatarId]);

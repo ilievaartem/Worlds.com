@@ -46,3 +46,23 @@ Docker command and original resources. Add:
 
 Track remaining compatibility gaps honestly in FEATURES.md; this milestone does
 not establish that every feature of all 598 archived worlds is implemented.
+
+## Third milestone — 2026-11-29
+
+Compare the available client family (1922a11 in the WorldsPlayer community
+catalogue) with the current browser implementation. The supplied resources are
+still v1890; do not label them as assets from 1922. The source-editor repository
+is a decompile/recompile tool, not an original source-code distribution.
+
+Implement a browsable archive catalogue, import compatible worlds, and connect
+original inter-world portals and teleports. Keep primary Ground Zero IDs stable;
+namespace other object IDs and model keys so matching room names cannot mix
+geometry, presence or chat. Resolve only local archive entries. Unsupported
+worlds remain visible with a precise import error instead of fabricated rooms.
+
+Extend the data reader for original sound actions and common world object
+layouts, import local WAV/MP3/MIDI, and provide explicit sound/volume controls.
+Add chat resizing, emoji insertion and local mute controls. Test API changes
+with Playwright, archive references with Python regressions, and cross-world
+travel/isolation with multiple browser contexts. Update the capability matrix
+and README with verified results and remaining gaps.

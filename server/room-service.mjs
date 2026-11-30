@@ -5,6 +5,8 @@ export class RoomService {
   constructor(store, world) {
     this.store = store;
     this.rooms = world.rooms;
+    this.worlds = world.worlds ?? [{ id: 'GroundZero/groundzero.world', name: world.name, rooms: world.rooms.map(r => r.id) }];
+    this.catalog = world.catalog ?? [];
     this.avatars = new Set((world.avatars ?? [{ id: 'penguin' }]).map(a => a.id));
   }
   public(session) {
@@ -19,6 +21,8 @@ export class RoomService {
     this.broadcast(roomId, { type: 'presence', roomId, players: this.store.inRoom(roomId).map(s => this.public(s)) });
   }
   summary() { return this.rooms.map(r => ({ ...r, online: this.store.inRoom(r.id).length })); }
+  worldSummary() { return this.worlds.map(w => ({ id: w.id, name: w.name, roomCount: w.rooms.length,
+    online: w.rooms.reduce((count, id) => count + this.store.inRoom(id).length, 0) })); }
   join(socket, current, input) {
     const room = this.rooms.find(r => r.id === input.roomId);
     if (!room) throw new Error('Невідома кімната');

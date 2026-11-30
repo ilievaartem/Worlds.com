@@ -4,7 +4,7 @@ import type { ViewStats, WorldData } from './types';
 import { useRoomConnection } from './useRoomConnection';
 
 const initialStats: ViewStats = { position: [0, 0, 0], meshes: 0, triangles: 0, fps: 0 };
-type Panel = 'help' | 'map' | 'report' | 'avatar' | 'portals' | 'bookmarks' | 'actions' | 'external' | null;
+type Panel = 'help' | 'map' | 'report' | 'avatar' | 'portals' | 'bookmarks' | 'actions' | 'external' | 'worlds' | 'settings' | null;
 function saved<T,>(key: string, fallback: T): T {
   try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; }
 }
@@ -29,11 +29,21 @@ export function App() {
   const [consoleTab, setConsoleTab] = useState<'chat' | 'log'>('chat');
   const [walking, setWalking] = useState(true);
   const [animations, setAnimations] = useState(true);
+  const [worldQuery, setWorldQuery] = useState('');
+  const [sound, setSound] = useState(false);
+  const [volume, setVolume] = useState(() => saved<number>('worlds-volume', .5));
+  const [track, setTrack] = useState('');
+  const [musicPlaying, setMusicPlaying] = useState(false);
+  const music = useRef<HTMLAudioElement>(null);
+  const [chatHeight, setChatHeight] = useState(() => Math.max(110, Math.min(400, saved<number>('worlds-chat-height', 180))));
+  const resizeChat = useRef<{ y: number; height: number } | null>(null);
+  const [muted, setMuted] = useState<string[]>(() => saved('worlds-muted-names', []));
+  const [emoji, setEmoji] = useState(false);
   const [bookmarks, setBookmarks] = useState<number[]>(() => saved('worlds-bookmarks', []));
   const [history, setHistory] = useState<number[]>([]);
   const [historyCursor, setHistoryCursor] = useState(-1);
   const historyNavigation = useRef(false);
-  const [portalOptions, setPortalOptions] = useState<{ id: number; name: string; room: string }[]>([]);
+  const [portalOptions, setPortalOptions] = useState<{ id: number; name: string; room: string; world: string; available: boolean }[]>([]);
   const [actionOptions, setActionOptions] = useState<{ id: number; name: string }[]>([]);
   const [externalUrl, setExternalUrl] = useState('');
   const chatLog = useRef<HTMLDivElement>(null);
@@ -43,6 +53,13 @@ export function App() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelTrigger = useRef<HTMLElement | null>(null);
   const roomName = data?.rooms.find(r => r.id === roomId)?.name ?? 'Завантаження';
+  const currentWorldId = data?.rooms.find(r => r.id === roomId)?.worldId;
+  const currentWorld = data?.worlds?.find(w => w.id === currentWorldId);
+  const worldRooms = data?.rooms.filter(r => !currentWorldId || r.worldId === currentWorldId) ?? [];
+  const worldName = currentWorld?.name ?? 'Ground Zero';
+  const activeReport = currentWorld?.report ?? data?.report;
+  const visibleMessages = online.messages.filter(m => !muted.includes(m.name));
+  const tracks = data?.audioTracks?.filter(t => t.worldId === currentWorldId) ?? [];
 
   function log(message: string) {
     setEvents(previous => [...previous.slice(-7), message]);
@@ -60,7 +77,7 @@ export function App() {
         setData(value);
         const first = value.rooms.find(r => r.name === 'Reception') ?? value.rooms[0];
         setRoomId(first.id);
-        setEvents([`Імпортовано ${value.rooms.length} кімнат Ground Zero.`, 'Незалежний локальний сервер кімнат. Історична мережа Worlds не використовується.']);
+        setEvents([`Імпортовано ${value.worlds?.length ?? 1} світів, ${value.rooms.length} кімнат.`, 'Незалежний локальний сервер кімнат. Історична мережа Worlds не використовується.']);
       })
       .catch(reason => { if (!controller.signal.aborted) setError(String(reason.message ?? reason)); });
     return () => controller.abort();
@@ -71,8 +88,8 @@ export function App() {
     try {
       const instance = new WorldViewer(host.current, data, {
         stats: setStats,
-        portal: name => {
-          const destination = data.rooms.find(room => room.name === name);
+        portal: (name, id) => {
+          const destination = data.rooms.find(room => id === undefined ? room.name === name : room.id === id);
           if (destination) setRoomId(destination.id);
           else log(`Кімната ${name} недоступна в цьому імпорті.`);
         },
@@ -105,6 +122,24 @@ export function App() {
   useEffect(() => { chatLog.current?.scrollTo({ top: chatLog.current.scrollHeight }); }, [online.messages]);
   useEffect(() => { viewer.current?.setWalking(walking); }, [walking]);
   useEffect(() => { viewer.current?.setAnimations(animations); }, [animations]);
+  useEffect(() => { viewer.current?.setAudio(sound, volume); if (music.current) { music.current.volume = volume; if (!sound) music.current.pause(); } }, [sound, volume, data]);
+  useEffect(() => { setTrack(''); music.current?.pause(); }, [currentWorldId]);
+  useEffect(() => { localStorage.setItem('worlds-chat-height', JSON.stringify(chatHeight)); }, [chatHeight]);
+
+  function toggleMute(name: string) {
+    const next = muted.includes(name) ? muted.filter(n => n !== name) : [...muted, name];
+    setMuted(next); localStorage.setItem('worlds-muted-names', JSON.stringify(next));
+  }
+  function visitWorld(id: string) {
+    const world = data?.worlds?.find(w => w.id === id);
+    const room = data?.rooms.find(r => r.worldId === id && r.name === world?.defaultRoom)
+      ?? data?.rooms.find(r => r.worldId === id);
+    if (room) { setRoomId(room.id); setQuery(''); setSidebar(false); closePanel(); }
+  }
+  function playTrack(url: string) {
+    setTrack(url);
+    music.current?.pause();
+  }
 
   function historyStep(delta: number) {
     const next = historyCursor + delta;
@@ -156,11 +191,12 @@ export function App() {
   return <main className="player-shell">
     <header className="titlebar">
       <div className="app-title"><span className="app-icon" aria-hidden="true">W</span><span>WorldsPlayer <span className="title-secondary">/ Browser Restoration</span></span></div>
-      <span className="version-tag">LOCAL · v0.2</span>
+      <span className="version-tag">LOCAL · v0.3</span>
     </header>
 
     <nav className="menubar" aria-label="Головне меню">
       <button data-testid="home" onClick={home} disabled={!data}>Ground Zero</button>
+      <button data-testid="worlds" onClick={() => openPanel('worlds')} disabled={!data}>Світи</button>
       <button data-testid="portals" onClick={() => openPanel('portals')} disabled={!data}>Переходи</button>
       <button data-testid="avatar" onClick={() => { setDraftName(profile.name); setDraftAvatar(profile.avatarId); openPanel('avatar'); }}>Персонаж</button>
       <button data-testid="actions" onClick={() => openPanel('actions')} disabled={!data}>Дії</button>
@@ -168,10 +204,11 @@ export function App() {
       <button data-testid="map" onClick={() => openPanel('map')} disabled={!data}>Карта</button>
       <button data-testid="report" onClick={() => openPanel('report')} disabled={!data}>Імпорт</button>
       <button data-testid="help" onClick={() => openPanel('help')}>Керування</button>
+      <button data-testid="settings" onClick={() => openPanel('settings')}>Налаштування</button>
       <span className="menu-note">Оригінальні світи, новий браузерний клієнт</span>
     </nav>
 
-    <div className="addressbar"><div className="history-buttons"><button data-testid="history-back" aria-label="Попередня кімната" onClick={() => historyStep(-1)} disabled={historyCursor <= 0}>‹</button><button data-testid="history-forward" aria-label="Наступна кімната" onClick={() => historyStep(1)} disabled={historyCursor >= history.length - 1}>›</button></div><span className="address-value">local://GroundZero/<strong data-testid="current-room">{roomName}</strong></span>
+    <div className="addressbar"><div className="history-buttons"><button data-testid="history-back" aria-label="Попередня кімната" onClick={() => historyStep(-1)} disabled={historyCursor <= 0}>‹</button><button data-testid="history-forward" aria-label="Наступна кімната" onClick={() => historyStep(1)} disabled={historyCursor >= history.length - 1}>›</button></div><span className="address-value">local://<span data-testid="current-world">{worldName}</span>/<strong data-testid="current-room">{roomName}</strong></span>
       <button data-testid="toggle-rooms" aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)} className="rooms-toggle">Кімнати</button>
       <span className="local-badge" data-testid="connection-status">{online.status}</span>
     </div>
@@ -182,7 +219,7 @@ export function App() {
           {!data && <div className="loading-overlay"><span className="wordmark">WORLDS</span><p>Відкриваємо Ground Zero…</p></div>}
           {renderError && <div role="alert" className="render-error">{renderError}</div>}
           {data && !renderError && <>
-            <div className="view-caption"><span className="caption-mark" /><span>{roomName}</span><span className="caption-sub">GROUND ZERO</span></div>
+            <div className="view-caption"><span className="caption-mark" /><span>{roomName}</span><span className="caption-sub">{worldName}</span></div>
             <div className="view-guide">WASD — рух <span>·</span> перетягніть для огляду</div>
           </>}
         </div>
@@ -204,17 +241,24 @@ export function App() {
           <button data-testid="walking" aria-pressed={walking} onClick={() => setWalking(!walking)}>{walking ? 'Ходьба' : 'Політ'}</button>
           <button data-testid="animations" aria-pressed={animations} onClick={() => setAnimations(!animations)}>Анімації</button>
         </div>
-        <section className="event-console chat-console" aria-label="Чат і журнал">
+        <div className="chat-resize" data-testid="chat-resize" role="separator" aria-label="Змінити висоту чату" aria-orientation="horizontal" aria-valuemin={110} aria-valuemax={400} aria-valuenow={chatHeight} tabIndex={0}
+          onPointerDown={event => { resizeChat.current = { y: event.clientY, height: chatHeight }; event.currentTarget.setPointerCapture(event.pointerId); }}
+          onPointerMove={event => { if (resizeChat.current) setChatHeight(Math.max(110, Math.min(400, resizeChat.current.height + resizeChat.current.y - event.clientY))); }}
+          onPointerUp={() => { resizeChat.current = null; }} onPointerCancel={() => { resizeChat.current = null; }}
+          onKeyDown={event => { if (['ArrowUp','ArrowDown'].includes(event.key)) { event.preventDefault(); setChatHeight(h => Math.max(110, Math.min(400, h + (event.key === 'ArrowUp' ? 20 : -20)))); } }} />
+        <section className="event-console chat-console" style={{ height: `min(${chatHeight}px, 40dvh)` }} aria-label="Чат і журнал">
           <div className="console-title"><div className="console-tabs"><button data-testid="chat-tab" aria-pressed={consoleTab === 'chat'} onClick={() => setConsoleTab('chat')}>Чат кімнати</button><button data-testid="log-tab" aria-pressed={consoleTab === 'log'} onClick={() => setConsoleTab('log')}>Журнал</button></div><div className="gesture-buttons">{[['wave', 'Помахати'], ['dance', 'Танець'], ['bow', 'Уклін']].map(([id, label]) => <button key={id} data-testid={`gesture-${id}`} onClick={() => online.emote(id)}>{label}</button>)}</div></div>
           {consoleTab === 'chat' ? <>
             <div className="chat-messages" data-testid="chat-messages" ref={chatLog} role="log" aria-live="polite">
-              {!online.messages.length && <p className="chat-empty">У цій кімнаті ще немає повідомлень. Відкрийте сайт в іншому браузері, щоб зустрітися.</p>}
-              {online.messages.map(message => <p key={message.id}><span className="chat-time">{new Date(message.at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}</span> <strong>{message.name}{message.to ? ' (приватно)' : ''}:</strong> <span>{message.text}</span></p>)}
+              {!visibleMessages.length && <p className="chat-empty">У цій кімнаті ще немає повідомлень. Відкрийте сайт в іншому браузері, щоб зустрітися.</p>}
+              {visibleMessages.map(message => <p key={message.id}><span className="chat-time">{new Date(message.at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}</span> <strong>{message.name}{message.to ? ' (приватно)' : ''}:</strong> <span>{message.text}</span></p>)}
               {online.error && <p className="chat-error" role="alert">{online.error}</p>}
             </div>
+            {emoji && <div className="emoji-picker" data-testid="emoji-picker">{['🙂','👋','❤️','😂','👍','🎉','🐧','🌍'].map((value, i) => <button key={value} data-testid={`emoji-${i}`} aria-label={`Додати ${value}`} onClick={() => { setChatText(t => (t + value).slice(0,500)); setEmoji(false); }}>{value}</button>)}</div>}
             <form className="chat-form" onSubmit={event => { event.preventDefault(); if (chatText.trim() && online.chat(chatText, recipient || undefined)) setChatText(''); }}>
               <select data-testid="chat-recipient" aria-label="Одержувач повідомлення" value={recipient} onChange={event => setRecipient(event.target.value)}><option value="">Усім у кімнаті</option>{online.players.filter(p => p.id !== online.selfId).map(player => <option key={player.id} value={player.id}>{player.name}</option>)}</select>
               <input data-testid="chat-input" aria-label="Повідомлення" maxLength={500} placeholder="Написати повідомлення…" value={chatText} onChange={event => setChatText(event.target.value)} />
+              <button data-testid="emoji-toggle" type="button" aria-label="Емодзі" aria-expanded={emoji} onClick={() => setEmoji(!emoji)}>☺</button>
               <button data-testid="chat-send" type="submit" disabled={!chatText.trim() || online.status !== 'Онлайн'}>Надіслати</button>
             </form>
           </> : <div className="console-lines" role="log" aria-live="polite">{events.map((event, i) => <div key={`${i}-${event}`}><span className="log-prefix">worlds:</span> {event}</div>)}</div>}
@@ -222,46 +266,67 @@ export function App() {
       </section>
 
       <aside className={`sidebar ${sidebar ? 'sidebar-open' : ''}`} aria-label="Кімнати Ground Zero">
-        <div className="world-brand"><span className="world-orbit">W</span><div><strong>WORLDS</strong><span>GROUND ZERO</span></div></div>
-        <div className="sidebar-heading"><span>ДОСЛІДЖУВАТИ</span><span className="room-count">{data?.rooms.length ?? '—'}</span></div>
+        <div className="world-brand"><span className="world-orbit">W</span><div><strong>WORLDS</strong><span>{worldName}</span></div></div>
+        <div className="sidebar-heading"><span>ДОСЛІДЖУВАТИ</span><span className="room-count">{worldRooms.length}</span></div>
         <div className="self-profile"><img src={data?.avatars?.find(a => a.id === profile.avatarId)?.url} alt="" /><span data-testid="profile-name">{profile.name}</span><button data-testid="bookmark-current" aria-label="Зберегти кімнату" aria-pressed={roomId !== null && bookmarks.includes(roomId)} onClick={toggleBookmark}>☆</button></div>
         <label className="search-label"><span className="sr-only">Знайти кімнату</span><input data-testid="room-search" type="search" placeholder="Знайти кімнату…" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <div className="room-list" data-testid="room-list">
-          {data?.rooms.filter(room => room.name.toLowerCase().includes(query.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)).map(room =>
+          {worldRooms.filter(room => room.name.toLowerCase().includes(query.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)).map(room =>
             <button key={room.id} data-testid={`room-${room.name}`} aria-current={room.id === roomId ? 'location' : undefined}
               onClick={() => { setRoomId(room.id); setSidebar(false); }} className={room.id === roomId ? 'room-active' : ''}>
               <span className="room-icon">◇</span><span>{room.name}</span>{room.id === roomId && <span className="room-here">тут</span>}
             </button>)}
-          {data && !data.rooms.some(room => room.name.toLowerCase().includes(query.toLowerCase())) && <p className="empty-results">Кімнату не знайдено</p>}
+          {data && !worldRooms.some(room => room.name.toLowerCase().includes(query.toLowerCase())) && <p className="empty-results">Кімнату не знайдено</p>}
         </div>
-        <details className="online-users" data-testid="online-users"><summary data-testid="online-users-toggle">У кімнаті: {online.players.length}</summary><ul>{online.players.map(player => <li key={player.id} data-testid={`player-${player.name}`}><span>{player.name}{player.id === online.selfId ? ' (ви)' : ''}</span>{player.id !== online.selfId && <button data-testid={`whisper-${player.name}`} onClick={() => { setRecipient(player.id); setConsoleTab('chat'); }}>Приватно</button>}</li>)}</ul></details>
-        <div className="import-summary"><span>ВІДНОВЛЕНО З АРХІВУ</span><strong>{data?.report.modelsConverted ?? '—'} моделей <i>/</i> {data?.report.texturesConverted ?? '—'} текстур</strong><button data-testid="import-details" onClick={() => openPanel('report')}>Деталі імпорту</button></div>
+        <details className="online-users" data-testid="online-users"><summary data-testid="online-users-toggle">У кімнаті: {online.players.length}</summary><ul>{online.players.map(player => <li key={player.id} data-testid={`player-${player.name}`}>
+          <span>{player.name}{player.id === online.selfId ? ' (ви)' : ''}</span>{player.id !== online.selfId && <span className="player-actions"><button data-testid={`whisper-${player.name}`} onClick={() => { setRecipient(player.id); setConsoleTab('chat'); }}>Приватно</button><button data-testid={`mute-${player.name}`} aria-pressed={muted.includes(player.name)} onClick={() => toggleMute(player.name)}>{muted.includes(player.name) ? 'Читати' : 'Ігнорувати'}</button></span>}
+        </li>)}</ul></details>
+        <div className="import-summary"><span>ВІДНОВЛЕНО З АРХІВУ</span><strong>{activeReport?.modelsConverted ?? '—'} моделей <i>/</i> {activeReport?.texturesConverted ?? '—'} текстур</strong><button data-testid="import-details" onClick={() => openPanel('report')}>Деталі імпорту</button></div>
       </aside>
     </div>
 
+    <audio data-testid="world-music" ref={music} src={track || undefined} loop preload="none" onPlay={() => setMusicPlaying(true)} onPause={() => setMusicPlaying(false)} onError={() => log('Не вдалося відтворити вибраний запис.')} />
     <footer className="statusbar"><span className="status-ready">{data && !renderError ? 'Локальний світ відкрито' : 'Завантаження…'}</span>
       <output data-testid="coordinates" aria-label="Координати">X {stats.position[0]} · Y {stats.position[1]} · Z {stats.position[2]}</output>
       <span className="render-stats" data-testid="render-stats">{stats.triangles.toLocaleString('uk-UA')} трикутників · {stats.fps} FPS</span>
     </footer>
 
     <dialog ref={dialogRef} data-testid="info-dialog" onCancel={event => { event.preventDefault(); closePanel(); }} onClick={event => { if (event.target === event.currentTarget) closePanel(); }}>
-      <div className="dialog-title"><h1>{{ help: 'Керування світом', map: 'Оригінальна карта Ground Zero', report: 'Звіт відновлення', avatar: 'Ваш персонаж', portals: 'Переходи цієї кімнати', bookmarks: 'Ваші закладки', actions: 'Інтерактивні об’єкти', external: 'Посилання зі старого світу' }[panel ?? 'help']}</h1><button data-testid="close-dialog" aria-label="Закрити" onClick={closePanel}>×</button></div>
+      <div className="dialog-title"><h1>{{ help: 'Керування світом', map: 'Оригінальна карта Ground Zero', report: 'Звіт відновлення', avatar: 'Ваш персонаж', portals: 'Переходи цієї кімнати', bookmarks: 'Ваші закладки', actions: 'Інтерактивні об’єкти', external: 'Посилання зі старого світу', worlds: 'Каталог світів', settings: 'Налаштування' }[panel ?? 'help']}</h1><button data-testid="close-dialog" aria-label="Закрити" onClick={closePanel}>×</button></div>
       <div className="dialog-body">
-        {panel === 'help' && <><p>Натисніть на світ, щоб передати йому керування.</p><dl className="key-guide"><dt>W / S</dt><dd>Уперед / назад</dd><dt>A / D</dt><dd>Рух убік</dd><dt>← / →</dt><dd>Поворот камери</dd><dt>Миша / дотик</dt><dd>Перетягніть для огляду</dd><dt>Q / E</dt><dd>Нижче / вище в режимі «Політ»</dd><dt>Shift</dt><dd>Швидший рух</dd></dl><p>Крізь внутрішні портали можна пройти або натиснути на них. Меню «Переходи» показує доступні виходи. На інтерактивні об’єкти можна натискати; двері реагують на наближення.</p><p>«Ходьба» вмикає підлогу й гравітацію; «Політ» дозволяє вільний огляд. Чат працює між відкритими браузерами в одній кімнаті. У меню «Персонаж» змініть ім’я та аватар.</p><p className="dialog-note">Відтворено основні дії Ground Zero. Зовнішні світи та оригінальні скелетні анімації аватарів ще не підтримуються. Локальний сервер не підключений до історичної мережі Worlds.</p></>}
+        {panel === 'worlds' && <>
+          <p>Готові до відвідування: {data?.worlds?.length ?? 1} світів, {data?.rooms.length ?? 0} кімнат. Каталог містить {data?.catalog?.length ?? 0} файлів архіву.</p>
+          <label className="catalog-search">Пошук світу<input data-testid="world-search" type="search" value={worldQuery} onChange={event => setWorldQuery(event.target.value)} placeholder="Назва або шлях у архіві…" /></label>
+          <div className="world-catalog" data-testid="world-catalog">{data?.catalog?.filter(w => `${w.name} ${w.id}`.toLowerCase().includes(worldQuery.toLowerCase())).sort((a,b) => Number(b.status === 'ready') - Number(a.status === 'ready') || a.name.localeCompare(b.name)).map(w => <article key={w.id} className={`world-card world-${w.status}`}>
+            <div><strong>{w.name}</strong><code>{w.id}</code><span>{w.status === 'ready' ? `${w.roomCount} кімнат · готовий` : w.status === 'compatible' ? 'Формат прочитано; ресурси ще не імпортовані' : 'Потрібна додаткова підтримка формату'}</span></div>
+            {w.status === 'ready' ? <button data-testid={`world-open-${w.id}`} onClick={() => visitWorld(w.id)}>Увійти</button> : <details><summary data-testid={`world-details-${w.id}`}>Докладніше</summary><p>{w.error ?? 'Цей світ можна додати через повторний імпорт із параметром --include. Інструкція є в README.'}</p></details>}
+          </article>)}</div>
+          {!!data?.catalog && !data.catalog.some(w => `${w.name} ${w.id}`.toLowerCase().includes(worldQuery.toLowerCase())) && <p>Світи не знайдено.</p>}
+        </>}
+        {panel === 'settings' && <div className="settings-panel">
+          <h2>Оригінальний звук і музика</h2><button data-testid="sound-toggle" aria-pressed={sound} onClick={() => { const enabled = !sound; setSound(enabled); viewer.current?.setAudio(enabled, volume); if (enabled && track) void music.current?.play().catch(() => log('Не вдалося почати відтворення.')); }}>Звук: {sound ? 'увімкнений' : 'вимкнений'}</button>
+          <label>Гучність <output>{Math.round(volume * 100)}%</output><input data-testid="sound-volume" type="range" min="0" max="1" step="0.05" value={volume} onChange={event => { const next = Number(event.target.value); setVolume(next); localStorage.setItem('worlds-volume', JSON.stringify(next)); }} /></label>
+          {tracks.length ? <><label>Музика з папки цього світу<select data-testid="music-track" value={track} onChange={event => playTrack(event.target.value)}><option value="">Оберіть запис</option>{tracks.map(t => <option key={t.id} value={t.url}>{t.name}</option>)}</select></label><button data-testid="music-play" disabled={!track || !sound} onClick={() => { if (musicPlaying) music.current?.pause(); else void music.current?.play().catch(() => log('Не вдалося почати відтворення.')); }}>{musicPlaying ? 'Пауза музики' : 'Відтворити'}</button></> : <p>У цього світу немає імпортованих музичних записів. Спробуйте Avatar Gallery або AnimalHouse.</p>}
+          <p className="dialog-note">Звук запускається після вашого дозволу. Музику обирайте тут; звуки оригінальних дій запускаються їхніми сенсорами. MIDI перетворено на WAV.</p>
+          <h2>Чат</h2><label>Висота панелі: {chatHeight} px<input data-testid="chat-height" type="range" min="110" max="400" step="10" value={chatHeight} onChange={event => setChatHeight(Number(event.target.value))} /></label>
+          <p>Панель також можна змінювати перетягуванням межі над чатом або стрілками на цій межі.</p>
+          <h2>Ігноровані імена</h2><p>Повідомлення цих імен приховані лише у вашому браузері. Це локальний фільтр за іменем, а не блокування облікового запису.</p>{muted.length ? muted.map(name => <button key={name} data-testid={`unmute-${name}`} onClick={() => toggleMute(name)}>Знову читати: {name}</button>) : <p>Список порожній.</p>}
+        </div>}
+        {panel === 'help' && <><p>Натисніть на світ, щоб передати йому керування.</p><dl className="key-guide"><dt>W / S</dt><dd>Уперед / назад</dd><dt>A / D</dt><dd>Рух убік</dd><dt>← / →</dt><dd>Поворот камери</dd><dt>Миша / дотик</dt><dd>Перетягніть для огляду</dd><dt>Q / E</dt><dd>Нижче / вище в режимі «Політ»</dd><dt>Shift</dt><dd>Швидший рух</dd></dl><p>Крізь внутрішні портали можна пройти або натиснути на них. Меню «Переходи» показує доступні виходи. На інтерактивні об’єкти можна натискати; двері реагують на наближення.</p><p>«Ходьба» вмикає підлогу й гравітацію; «Політ» дозволяє вільний огляд. Чат працює між відкритими браузерами в одній кімнаті. У меню «Персонаж» змініть ім’я та аватар.</p><p className="dialog-note">Меню «Світи» відкриває каталог та імпортовані світи. Звук, музика й висота чату налаштовуються в «Налаштуваннях». Оригінальні скелетні аватари ще не підтримуються. Локальний сервер не підключений до історичної мережі Worlds.</p></>}
         {panel === 'avatar' && <form className="profile-form" onSubmit={event => { event.preventDefault(); const next = { name: draftName.trim().slice(0, 24) || profile.name, avatarId: draftAvatar }; setProfile(next); localStorage.setItem('worlds-profile', JSON.stringify(next)); closePanel(); }}>
           <label>Ім’я у світі<input data-testid="profile-name-input" value={draftName} maxLength={24} required onChange={event => setDraftName(event.target.value)} /></label>
           <p>Оригінальні аватари-зображення з галереї WorldsPlayer:</p><div className="avatar-grid">{data?.avatars?.map(avatar => <button type="button" key={avatar.id} data-testid={`select-avatar-${avatar.id}`} aria-pressed={draftAvatar === avatar.id} onClick={() => setDraftAvatar(avatar.id)}><img src={avatar.url} alt="" /><span>{avatar.label}</span></button>)}</div>
           <button className="dialog-action" data-testid="save-profile" type="submit">Зберегти персонажа</button>
         </form>}
-        {panel === 'portals' && <><p>Ці переходи зчитані з оригінального файлу кімнати. Натисніть вихід або пройдіть крізь нього у 3D-сцені.</p><div className="destination-list">{portalOptions.map(portal => <button data-testid={`portal-${portal.id}`} key={portal.id} onClick={() => { viewer.current?.goPortal(portal.id); closePanel(); }}><strong>{portal.room}</strong><span>{portal.name}</span></button>)}</div>{!portalOptions.length && <p>У цієї кімнати немає підтримуваних внутрішніх переходів.</p>}</>}
+        {panel === 'portals' && <><p>Ці переходи зчитані з оригінального файлу кімнати. Натисніть вихід або пройдіть крізь нього у 3D-сцені.</p><div className="destination-list">{portalOptions.map(portal => <button data-testid={`portal-${portal.id}`} key={portal.id} disabled={!portal.available} onClick={() => { viewer.current?.goPortal(portal.id); closePanel(); }}><strong>{portal.room}</strong><span>{portal.name}{portal.world && ` · ${portal.world}`}{!portal.available && ' · світ або парний портал ще недоступний'}</span></button>)}</div>{!portalOptions.length && <p>У цієї кімнати немає підтримуваних переходів.</p>}</>}
         {panel === 'bookmarks' && <><button className="dialog-action" data-testid="bookmark-dialog-current" onClick={toggleBookmark}>{roomId !== null && bookmarks.includes(roomId) ? 'Прибрати поточну кімнату із закладок' : 'Зберегти поточну кімнату'}</button><div className="destination-list">{bookmarks.map(id => { const room = data?.rooms.find(r => r.id === id); return room && <button data-testid={`bookmark-${id}`} key={id} onClick={() => { setRoomId(id); closePanel(); }}>{room.name}</button>; })}</div>{!bookmarks.length && <p>Збережених кімнат поки немає.</p>}</>}
         {panel === 'actions' && <><p>Дії цих об’єктів запускаються так само, як натискання на них у світі.</p><div className="destination-list">{actionOptions.map(action => <button key={action.id} data-testid={`action-${action.id}`} onClick={() => { viewer.current?.activateObject(action.id); closePanel(); }}>{action.name}</button>)}</div>{!actionOptions.length && <p>У цій кімнаті немає об’єктів із дією натискання. Автоматичні дії й анімації працюють окремо.</p>}</>}
         {panel === 'external' && <><p>Оригінальний об’єкт веде за адресою:</p><p className="external-address">{externalUrl}</p>{/^https?:\/\//i.test(externalUrl) && <a data-testid="open-external" href={externalUrl} target="_blank" rel="noopener noreferrer">Відкрити в новій вкладці</a>}<p>Стара адреса могла змінитися від часу створення світу.</p></>}
-        {panel === 'map' && <><div className="original-map-crop"><img className="original-map" src="/imported/ui/groundzero-map.gif" alt="Оригінальна панель переходів між світами з архіву WorldsPlayer" /></div><p>Оригінальна панель переходів між світами. Її посилання ще не активні. Кімнати Ground Zero доступні у списку основного вікна.</p></>}
-        {panel === 'report' && data && <><p className="report-intro">Імпортовано справжні ресурси <strong>{data.report.worldFile}</strong>. Старий клієнт і його сервери не запускаються.</p>
-          <div className="report-grid"><div><strong>{data.report.roomCount}</strong><span>кімнат</span></div><div><strong>{data.report.objectCount}</strong><span>об’єктів</span></div><div><strong>{data.report.modelsConverted}</strong><span>моделей</span></div><div><strong>{data.report.texturesConverted}</strong><span>текстур</span></div></div>
-          <h2>Поточні можливості</h2><p>Внутрішні портали, ходьба, основні дії, аватари-зображення та незалежний локальний чат працюють.</p><h2>Що ще потрібно відновити</h2><ul><li>Скелетні аватари, оригінальні пози та деякі MOV-текстури.</li><li>Вкладені види крізь кілька порталів і переходи до інших світів.</li><li>Акаунти, постійне збереження чату, пошту та редактор світів.</li></ul>
-          <details data-testid="import-issues"><summary data-testid="import-issues-toggle">Зауваження імпорту ({data.report.issues.length})</summary><ul className="issue-list">{data.report.issues.map((issue, i) => <li key={i}><code>{issue.source}</code><span>{issue.detail}</span></li>)}</ul></details>
+        {panel === 'map' && <><div className="original-map-crop"><img className="original-map" src="/imported/ui/groundzero-map.gif" alt="Оригінальна панель переходів між світами з архіву WorldsPlayer" /></div><p>Оригінальна панель переходів. Оберіть імпортований світ нижче або знайдіть інші в меню «Світи».</p><div className="destination-list">{data?.worlds?.map(w => <button key={w.id} data-testid={`map-world-${w.id}`} onClick={() => visitWorld(w.id)}>{w.name}<span>{w.rooms.length} кімнат · {w.id}</span></button>)}</div></>}
+        {panel === 'report' && data && activeReport && <><p className="report-intro">Імпортовано справжні ресурси <strong>{activeReport.worldFile}</strong>. Старий клієнт і його сервери не запускаються.</p>
+          <div className="report-grid"><div><strong>{activeReport.roomCount}</strong><span>кімнат</span></div><div><strong>{activeReport.objectCount}</strong><span>об’єктів</span></div><div><strong>{activeReport.modelsConverted}</strong><span>моделей</span></div><div><strong>{activeReport.texturesConverted}</strong><span>текстур</span></div></div>
+          <h2>Поточні можливості</h2><p>Каталог: {data.catalog?.length ?? 1} файлів; імпортовано {data.worlds?.length ?? 1} світів, {data.rooms.length} кімнат. Переходи між доступними світами, оригінальні звуки та основні дії підтримуються.</p><h2>Що ще потрібно відновити</h2><ul><li>Скелетні аватари, оригінальні пози та деякі MOV-текстури.</li><li>Повну сумісність усіх світів, точні дзеркала та фізику.</li><li>Акаунти, постійне збереження чату, пошту та редактор світів.</li></ul>
+          <details data-testid="import-issues"><summary data-testid="import-issues-toggle">Зауваження імпорту ({activeReport.issues.length})</summary><ul className="issue-list">{activeReport.issues.map((issue, i) => <li key={i}><code>{issue.source}</code><span>{issue.detail}</span></li>)}</ul></details>
           <a data-testid="download-report" href="/imported/report.json" download="worlds-import-report.json">Завантажити звіт JSON</a>
         </>}
       </div>
