@@ -18,4 +18,16 @@ const heartbeat = setInterval(() => {
   sockets.clients.forEach(socket => { if (!socket.alive) socket.terminate(); else { socket.alive = false; socket.ping(); } });
 }, 30_000);
 server.listen(5174, '0.0.0.0', () => console.log('Worlds local room server: 5174'));
-process.on('SIGTERM', () => { clearInterval(tick); clearInterval(heartbeat); sockets.close(); server.close(); });
+let stopping = false;
+function shutdown() {
+  if (stopping) return;
+  stopping = true;
+  clearInterval(tick); clearInterval(heartbeat);
+  sockets.clients.forEach(socket => socket.close(1001, 'Local server restarting'));
+  const forceClose = setTimeout(() => sockets.clients.forEach(socket => socket.terminate()), 1500);
+  forceClose.unref();
+  sockets.close(() => clearTimeout(forceClose));
+  server.close();
+}
+process.on('SIGTERM', shutdown);
+process.on('SIGINT', shutdown);

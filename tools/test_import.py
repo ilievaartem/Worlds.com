@@ -26,6 +26,18 @@ def header():
 
 
 class FormatTests(unittest.TestCase):
+    def test_legacy_animation_zero_and_sequence_negative_loop_rules_are_preserved(self):
+        def action(kind, version, body):
+            # One standalone persisted action; Action layout 0 has no fields.
+            return header() + struct.pack('>ii', 1, 1) + string('NET.worlds.scape.' + kind) + struct.pack('>ii', version, 0) + body + string('END PERSISTER')
+        old = Persister(action('AnimateAction', 2, struct.pack('>ii', 1000, 0) + string('one.cmp two.cmp'))).parse()['objects'][1]
+        self.assertTrue(old['infinite'])
+        modern = Persister(action('AnimateAction', 3, b'\x00' + struct.pack('>ii', 1000, 0) + string('one.cmp two.cmp'))).parse()['objects'][1]
+        self.assertFalse(modern['infinite'])
+        sequence = Persister(action('SequenceAction', 1, struct.pack('>ii', 0, -2))).parse()['objects'][1]
+        self.assertTrue(sequence['infinite'])
+        self.assertEqual(sequence['loopCount'], 2)
+
     def test_nested_content_is_read_in_place_and_cannot_escape_its_world(self):
         inner = io.BytesIO()
         with zipfile.ZipFile(inner, 'w') as bundle:

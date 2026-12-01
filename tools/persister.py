@@ -433,12 +433,16 @@ class Persister:
             o["cycleTime"] = self.i() if v >= 2 else self.f()
             o["cycles"] = self.i()
             o["frames"] = self.string()
+            if v < 3:
+                o["infinite"] = o["cycles"] == 0
         elif name == "MoveAction":
             v = self.ver(name, range(2, 7))
             self.read("Action", o)
             if v >= 6:
                 o["infinite"] = self.b()
             self.fields(o, "cycleTime cycles", self.i)
+            if v < 6:
+                o["infinite"] = o["cycles"] == 0
             self.fields(o, "extentPoint startPoint extentScale startScale extentSpin startSpin", self.obj)
             self.fields(o, "extentRotation startRotation", self.f)
             if v == 2 or v >= 5:
@@ -454,6 +458,9 @@ class Persister:
                 o["infinite"] = self.b()
             o["actions"] = self.vector()
             o["loopCount"] = self.i()
+            if v < 2:
+                o["infinite"] = o["loopCount"] < 0
+                o["loopCount"] = abs(o["loopCount"])
             if v == 0:
                 self.b()
         elif name == "SetVisibleBumpableAction":

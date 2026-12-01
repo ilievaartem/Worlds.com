@@ -66,3 +66,18 @@ Add chat resizing, emoji insertion and local mute controls. Test API changes
 with Playwright, archive references with Python regressions, and cross-world
 travel/isolation with multiple browser contexts. Update the capability matrix
 and README with verified results and remaining gaps.
+
+## Fourth milestone — 2026-12-01
+
+Extend the established renderer, bounded action runtime and independent guest
+room service. Keep the same v1890 resources and room namespaces; no database,
+historical accounts or arbitrary script execution is introduced.
+
+Add first/third-person camera and self billboard, collision-aware chase camera,
+FOV/distance preferences, original-geometry minimap, portable bookmarks and room
+pose URLs. Expose live occupancy through a controller/service directory endpoint;
+add room-scoped actions, typing and AFK with strict private recipient validation.
+Fix real archive animation/audio semantics and reset runtime-private state on
+room entry. Verify with original archive regressions, synthetic camera/action
+fixtures, API/WebSocket isolation checks and full browser journeys. Document
+remaining skeleton, editor, accounts and exact-rendering gaps explicitly.

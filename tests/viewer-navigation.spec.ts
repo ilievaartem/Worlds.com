@@ -1,0 +1,112 @@
+import { test, expect, type Page } from '@playwright/test';
+
+/** Small synthetic rooms isolate navigation regressions from the large archive.
+ * This is test data only; the app continues to render the imported original. */
+async function fixture(page: Page, options: { wall?: boolean; door?: boolean; portal?: boolean } = {}) {
+  page.on('pageerror', error => console.error(`Navigation fixture: ${error.message}`));
+  const matrix = (sx = 1, sy = 1, sz = 1, x = 0, y = 0, z = 0) => [sx,0,0,0,0,sy,0,0,0,0,sz,0,x,y,z,1];
+  const objects: Record<number, unknown> = {
+    1: { id:1, type:'Room', name:'Fixture', children:[2, ...(options.wall ? [3] : []), ...(options.door || options.portal ? [20] : [])], spawn:10 },
+    2: { id:2, type:'RectPatch', flags:3, matrix:matrix(1,1,1,-1000,-1000,0), xDim:2000, yDim:2000, heights:[0,0,0,0] },
+    3: { id:3, type:'Rect', flags:3, matrix:matrix(1000,1,500,-500,-150,0) },
+    10:{ id:10, type:'Point3', xyz:[0,0,120] },
+    20:{ id:20, type:options.door?'AnimatingDoor':'Portal', flags:3, name:'Door', matrix:matrix(400,1,300,-200,0,0), farRoom:'Other', farPortal:30, start:21, end:22, perFrame:100 },
+    21:{ id:21, type:'Point3', xyz:[-.1,-100,0] },
+    22:{ id:22, type:'Point3', xyz:[1.1,100,1] },
+    30:{ id:30, type:'Portal', flags:3, name:'Return', matrix:matrix(400,1,300,-200,0,0), farRoom:'Fixture', farPortal:20 },
+    40:{ id:40, type:'Room', name:'Other', children:[30], spawn:10 },
+  };
+  const data = { name:'Navigation fixture', defaultRoom:'Fixture', rooms:[{id:1,name:'Fixture'},{id:40,name:'Other'}],
+    graph:{root:1,objects,versions:{}}, models:{},report:{}, avatars:[{id:'one',label:'One',url:'/imported/navigation-avatar.svg',aspect:.6},{id:'two',label:'Two',url:'/imported/navigation-avatar.svg',aspect:1}] };
+  await page.route('**/imported/navigation-avatar.svg', route => route.fulfill({ contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="150"><rect x="10" y="10" width="70" height="130" rx="25" fill="#ffd047"/><circle cx="30" cy="50" r="7"/><circle cx="60" cy="50" r="7"/></svg>' }));
+  await page.route('**/__viewer-test', route => route.fulfill({ contentType:'text/html', body:`<!doctype html><html><body style="margin:0"><div id="host" data-testid="fixture" style="width:900px;height:600px"></div><script type="module">
+    import {WorldViewer} from '/src/WorldViewer.ts';
+    const host=document.getElementById('host');
+    window.viewer=new WorldViewer(host,${JSON.stringify(data)},{stats:s=>{window.lastStats=s},portal:(name,id)=>{window.lastPortal={name,id}},status:()=>{}});
+    ${options.door ? 'window.viewer.setAnimations(false);' : ''}
+    window.viewer.setRoom(1);
+    </script></body></html>` }));
+  await page.goto('/__viewer-test');
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-assets-ready','true');
+  await expect(page.getByTestId('world-canvas')).toBeVisible();
+}
+
+test('third person shows the selected original billboard without moving the logical player', async ({page}) => {
+  await fixture(page);
+  const before = await page.evaluate(() => (window as any).viewer.getPose());
+  await page.evaluate(() => (window as any).viewer.setCameraMode('third'));
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-camera-mode','third');
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-self-avatar-visible','true');
+  expect(await page.evaluate(() => (window as any).viewer.getPose())).toEqual(before);
+  await page.evaluate(() => { (window as any).viewer.setSelfAvatar('two'); (window as any).viewer.setSelfGesture('wave'); });
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-self-avatar','two');
+  await page.screenshot({path:'artifacts/navigation-third-person.png'});
+  await page.evaluate(() => (window as any).viewer.setCameraMode('first'));
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-self-avatar-visible','false');
+  expect(await page.evaluate(() => (window as any).viewer.getPose())).toEqual(before);
+});
+
+test('chase camera stops before walls and hides the avatar when it must collapse close to the eye', async ({page}) => {
+  await fixture(page,{wall:true});
+  await page.evaluate(() => (window as any).viewer.setCameraMode('third'));
+  await expect.poll(async () => Number(await page.getByTestId('fixture').getAttribute('data-camera-distance'))).toBeLessThan(160);
+  // The compressed view must fade the full-size sprite instead of filling the screen.
+  await expect.poll(async () => Number(await page.getByTestId('fixture').getAttribute('data-self-avatar-opacity'))).toBeLessThan(1);
+  await page.evaluate(() => (window as any).viewer.setPose([0,-135,120],0,0));
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-self-avatar-visible','false');
+  const pose=await page.evaluate(() => (window as any).viewer.getPose());
+  expect(pose.position[0]).toBeCloseTo(0);expect(pose.position[1]).toBeCloseTo(-135);expect(pose.position[2]).toBeCloseTo(120);
+});
+
+test('camera options clamp invalid ranges and saved poses reject non-finite or out-of-bounds coordinates', async ({page}) => {
+  await fixture(page);
+  await page.evaluate(() => { (window as any).viewer.setWalking(false); (window as any).viewer.setFieldOfView(1000); });
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-field-of-view','100');
+  await page.evaluate(() => (window as any).viewer.setFieldOfView(0));
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-field-of-view','45');
+  const result=await page.evaluate(() => {
+    const viewer=(window as any).viewer, original=viewer.getPose();
+    const rejected=[viewer.setPose([0,NaN,0]),viewer.setPose([0,0,Infinity]),viewer.setPose([1e9,0,0]),viewer.setPose([0,0])];
+    const unchanged=JSON.stringify(viewer.getPose())===JSON.stringify(original);
+    const accepted=viewer.setPose([10,20,180],Math.PI*7,100);
+    return {rejected,unchanged,accepted,pose:viewer.getPose()};
+  });
+  expect(result.rejected).toEqual([false,false,false,false]);expect(result.unchanged).toBeTruthy();expect(result.accepted).toBeTruthy();
+  expect(result.pose.position).toEqual([10,20,180]);expect(Math.abs(result.pose.yaw)).toBeLessThanOrEqual(Math.PI);expect(result.pose.pitch).toBe(1.4);
+});
+
+test('a chase camera stops before an open portal without teleporting the logical player', async ({page}) => {
+  await fixture(page,{portal:true});
+  await page.evaluate(() => { const viewer=(window as any).viewer;viewer.setPose([0,80,120],0,0);viewer.setCameraMode('third'); });
+  const host=page.getByTestId('fixture');
+  await expect.poll(async () => Number(await host.getAttribute('data-camera-distance'))).toBeLessThan(100);
+  await expect.poll(async () => Number(await host.getAttribute('data-camera-distance'))).toBeGreaterThan(30);
+  const state=await page.evaluate(() => ({pose:(window as any).viewer.getPose(),room:(window as any).viewer.currentRoomId}));
+  expect(state.room).toBe(1);expect(state.pose.position[0]).toBeCloseTo(0);expect(state.pose.position[1]).toBeCloseTo(80);expect(state.pose.position[2]).toBeCloseTo(120);
+});
+
+test('closed animated doors cannot be bypassed by portal crossing, then open and allow passage', async ({page}) => {
+  await fixture(page,{door:true});
+  await page.evaluate(() => { const viewer=(window as any).viewer;viewer.setAnimations(false);viewer.setPose([0,-2,120],0,0); });
+  await page.waitForTimeout(400); // Let the arrival cooldown expire while the closed door stays frozen.
+  await page.evaluate(() => (window as any).viewer.setKey('KeyW',true));
+  await page.waitForTimeout(120);
+  expect(await page.evaluate(() => (window as any).viewer.currentRoomId)).toBe(1);
+  await page.evaluate(() => (window as any).viewer.setAnimations(true));
+  await expect.poll(() => page.evaluate(() => (window as any).viewer.currentRoomId)).toBe(40);
+  expect(await page.evaluate(() => (window as any).lastPortal)).toEqual({name:'Other',id:40});
+});
+
+test('cancelled pointer dragging stops changing the view and stopping movement releases every held key', async ({page}) => {
+  await fixture(page);
+  const canvas=page.getByTestId('world-canvas'),box=(await canvas.boundingBox())!;
+  await page.mouse.move(box.x+400,box.y+200);await page.mouse.down();await page.mouse.move(box.x+470,box.y+220,{steps:10});
+  const moved=await page.evaluate(() => (window as any).viewer.getPose());expect(Math.abs(moved.yaw)).toBeGreaterThan(.1);
+  await canvas.dispatchEvent('pointercancel');
+  await page.mouse.move(box.x+600,box.y+300,{steps:10});await page.mouse.up();
+  expect(await page.evaluate(() => (window as any).viewer.getPose())).toEqual(moved);
+  await page.evaluate(() => { const viewer=(window as any).viewer;viewer.setKey('KeyW',true);viewer.stopMovement(); });
+  const stopped=await page.evaluate(() => (window as any).viewer.getPose());
+  await page.waitForTimeout(120);
+  expect(await page.evaluate(() => (window as any).viewer.getPose())).toEqual(stopped);
+});

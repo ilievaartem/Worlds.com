@@ -24,6 +24,14 @@ export class WorldViewer {
   private backgroundScene = new THREE.Scene();
   private backgroundRoot = new THREE.Group();
   readonly camera = new THREE.PerspectiveCamera(65, 1, 1, 200_000);
+  // The logical eye remains the player position. A chase view must never move
+  // the player, portal crossing origin, sensor position or network coordinates.
+  private viewCamera = new THREE.PerspectiveCamera(65, 1, 1, 200_000);
+  private cameraMode: 'first' | 'third' = 'first';
+  private thirdPersonDistance = 280;
+  private selfRoot = new THREE.Group();
+  private selfAvatarId = '';
+  private selfGesture: { name: string | null; until: number } = { name: null, until: 0 };
   private root = new THREE.Group();
   private keys = new Set<string>();
   private textures = new Map<string, THREE.Texture>();
@@ -37,9 +45,11 @@ export class WorldViewer {
   private frameId = 0;
   private dragging = false;
   private moved = false;
+  private pointer: { id: number; x: number; y: number; startX: number; startY: number } | null = null;
   private wireframe = false;
   private pixelated = true;
   private colliders: THREE.Mesh[] = [];
+  private cameraObstacles: THREE.Mesh[] = [];
   private portals: THREE.Mesh[] = [];
   private observer: ResizeObserver;
   private ray = new THREE.Raycaster();
@@ -77,9 +87,11 @@ export class WorldViewer {
     this.root.rotation.x = -Math.PI / 2; // Original scenes use Z-up.
     this.backgroundRoot.rotation.x = -Math.PI / 2;
     this.scene.add(this.root);
+    this.scene.add(this.selfRoot);
     this.backgroundScene.add(this.backgroundRoot);
     this.renderer.autoClear = false;
     this.audio = new LegacyAudio(callbacks.status);
+    this.setSelfAvatar(data.avatars?.[0]?.id ?? '');
     this.runtime = new LegacyRuntime(data, {
       texture: (target, url) => target.traverse(child => {
         if (child instanceof THREE.Mesh && (child.material instanceof THREE.MeshBasicMaterial || child.userData.actionMaterial instanceof THREE.MeshBasicMaterial)) {
@@ -111,32 +123,42 @@ export class WorldViewer {
     });
     const options = { signal: this.abort.signal };
     canvas.addEventListener('keydown', (event) => {
-      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyQ', 'KeyE', 'ShiftLeft'].includes(event.code)) {
+      if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight'].includes(event.code)) {
         event.preventDefault();
         this.keys.add(event.code);
       }
     }, options);
     window.addEventListener('keyup', event => this.keys.delete(event.code), options);
-    window.addEventListener('blur', () => this.keys.clear(), options);
+    window.addEventListener('blur', () => this.stopMovement(), options);
+    document.addEventListener('visibilitychange', () => { if (document.hidden) this.stopMovement(); }, options);
     canvas.addEventListener('blur', () => this.keys.clear(), options);
     canvas.addEventListener('pointerdown', event => {
+      if (!event.isPrimary || event.button !== 0 || this.pointer) return;
       canvas.focus();
       this.dragging = true;
       this.moved = false;
+      this.pointer = { id: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY };
       canvas.setPointerCapture(event.pointerId);
     }, options);
     canvas.addEventListener('pointermove', event => {
-      if (!this.dragging) return;
-      if (Math.abs(event.movementX) + Math.abs(event.movementY) > 1) this.moved = true;
-      this.yaw -= event.movementX * 0.004;
-      this.pitch = THREE.MathUtils.clamp(this.pitch - event.movementY * 0.004, -1.4, 1.4);
+      if (!this.dragging || !this.pointer || this.pointer.id !== event.pointerId) return;
+      // movementX/Y can be zero or inconsistent for touch / captured pointers.
+      const dx = event.clientX - this.pointer.x, dy = event.clientY - this.pointer.y;
+      if (Math.hypot(event.clientX - this.pointer.startX, event.clientY - this.pointer.startY) > 4) this.moved = true;
+      this.pointer.x = event.clientX; this.pointer.y = event.clientY;
+      this.yaw -= dx * 0.004;
+      this.pitch = THREE.MathUtils.clamp(this.pitch - dy * 0.004, -1.4, 1.4);
       this.orient();
     }, options);
     canvas.addEventListener('pointerup', event => {
+      if (this.pointer?.id !== event.pointerId) return;
       this.dragging = false;
+      this.pointer = null;
       if (!this.moved) this.pickObject(event);
     }, options);
-    canvas.addEventListener('pointercancel', () => { this.dragging = false; }, options);
+    const stopDrag = () => { this.dragging = false; this.pointer = null; };
+    canvas.addEventListener('pointercancel', stopDrag, options);
+    canvas.addEventListener('lostpointercapture', stopDrag, options);
     this.observer = new ResizeObserver(() => this.resize());
     this.observer.observe(host);
     this.resize();
@@ -310,13 +332,15 @@ export class WorldViewer {
     this.active = view; this.scene = view.scene; this.root = view.root;
     this.backgroundScene = view.background; this.backgroundRoot = view.backgroundRoot;
     this.colliders = view.colliders; this.portals = view.portals;
+    this.cameraObstacles = [...new Set([...view.colliders, ...view.portals])];
     for (const [nodeId, object] of view.nodes) {
       const source = this.get(nodeId)!;
       if (source.matrix) object.matrix.fromArray(source.matrix);
       object.visible = source.flags === undefined || (source.flags & 1) !== 0;
       object.userData.bumpable = ((source.flags ?? 0) & 2) !== 0;
+      if (source.type === 'AnimatingDoor') object.userData.doorOpen = false;
     }
-    this.scene.add(this.peerRoot);
+    this.scene.add(this.peerRoot, this.selfRoot);
     this.root.updateMatrixWorld(true);
     for (const object of Object.values(this.data.graph.objects)) {
       if (object.type === 'AnimateAction' && view.nodes.has(this.actionOwner(object.id))) {
@@ -333,6 +357,7 @@ export class WorldViewer {
     this.runtime.enter(view.nodes);
     this.portalCooldown = performance.now() + 350;
     this.host.dataset.portalViews = '0';
+    this.updateViewCamera();
     this.emitStats(0);
   }
 
@@ -347,6 +372,7 @@ export class WorldViewer {
     this.pitch = 0;
     this.orient();
     if (this.walking) this.floor(true);
+    this.updateViewCamera();
     this.emitStats(0);
   }
 
@@ -356,6 +382,88 @@ export class WorldViewer {
 
   focus() { this.renderer.domElement.focus(); }
   setKey(key: string, down: boolean) { if (down) this.keys.add(key); else this.keys.delete(key); }
+  stopMovement() {
+    this.keys.clear();
+    this.dragging = false;
+    this.pointer = null;
+  }
+  getPose() {
+    return { position: [this.camera.position.x, -this.camera.position.z, this.camera.position.y] as [number, number, number], yaw: this.yaw, pitch: this.pitch };
+  }
+  setPose(position: number[], yaw = this.yaw, pitch = this.pitch) {
+    if (position.length !== 3 || !position.every(value => Number.isFinite(value) && Math.abs(value) <= 1_000_000) || !Number.isFinite(yaw) || !Number.isFinite(pitch)) return false;
+    this.stopMovement(); this.velocityY = 0;
+    this.camera.position.set(position[0], position[2], -position[1]);
+    this.yaw = THREE.MathUtils.euclideanModulo(yaw + Math.PI, Math.PI * 2) - Math.PI;
+    this.pitch = THREE.MathUtils.clamp(pitch, -1.4, 1.4);
+    this.orient(); this.updateViewCamera(); this.emitStats(0);
+    return true;
+  }
+  setCameraMode(value: 'first' | 'third') {
+    this.cameraMode = value === 'third' ? 'third' : 'first';
+    this.updateViewCamera();
+  }
+  setFieldOfView(value: number) {
+    if (!Number.isFinite(value)) return;
+    this.camera.fov = this.viewCamera.fov = THREE.MathUtils.clamp(value, 45, 100);
+    this.camera.updateProjectionMatrix(); this.viewCamera.updateProjectionMatrix();
+    this.host.dataset.fieldOfView = String(this.camera.fov);
+  }
+  setThirdPersonDistance(value: number) {
+    if (!Number.isFinite(value)) return;
+    this.thirdPersonDistance = THREE.MathUtils.clamp(value, 120, 600);
+    this.updateViewCamera();
+  }
+  setSelfAvatar(avatarId: string) {
+    const avatar = this.data.avatars?.find(value => value.id === avatarId) ?? this.data.avatars?.[0];
+    if (!avatar || (this.selfAvatarId === avatar.id && this.selfRoot.children.length)) return;
+    for (const child of [...this.selfRoot.children]) {
+      if (child instanceof THREE.Sprite) child.material.dispose();
+      this.selfRoot.remove(child);
+    }
+    this.selfAvatarId = avatar.id;
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texture(avatar.url), transparent: true, alphaTest: .1 }));
+    const aspect = avatar.aspect ?? .8, height = Math.min(180, 240 / aspect);
+    sprite.userData.baseHeight = height; sprite.userData.baseWidth = height * aspect;
+    sprite.scale.set(height * aspect, height, 1); sprite.position.y = height / 2;
+    this.selfRoot.add(sprite);
+    this.host.dataset.selfAvatar = avatar.id;
+    this.updateViewCamera();
+  }
+  setSelfGesture(gesture: string) {
+    if (['wave', 'dance', 'bow'].includes(gesture)) this.selfGesture = { name: gesture, until: Date.now() + 3000 };
+  }
+  private updateViewCamera() {
+    this.camera.updateMatrixWorld(true);
+    this.viewCamera.copy(this.camera, false);
+    this.selfRoot.position.copy(this.camera.position).add(new THREE.Vector3(0, -120, 0));
+    let distance = 0;
+    if (this.cameraMode === 'third') {
+      const target = this.camera.position.clone().add(new THREE.Vector3(0, -25, 0));
+      const offset = new THREE.Vector3(0, 0, this.thirdPersonDistance).applyQuaternion(this.camera.quaternion).add(new THREE.Vector3(0, 55, 0));
+      distance = offset.length();
+      this.ray.set(target, offset.clone().normalize()); this.ray.far = distance;
+      // The chase camera stays in the player's room. Letting it independently
+      // pass through a portal would render this room from outside its walls.
+      const wall = this.ray.intersectObjects(this.cameraObstacles).find(hit => this.visible(hit.object) && (isPortal(hit.object.userData.node) || hit.object.parent?.userData.bumpable !== false));
+      if (wall) distance = Math.max(12, wall.distance - 15);
+      this.viewCamera.position.copy(target).addScaledVector(offset.normalize(), distance);
+      this.viewCamera.lookAt(target);
+    }
+    const self = this.selfRoot.children[0] as THREE.Sprite | undefined;
+    // At a wall, a full-size billboard can cover the entire viewport. Fade it
+    // according to its projected height rather than merely the camera distance.
+    const projectedHeight = self && distance > 0 ? self.userData.baseHeight / (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.viewCamera.fov / 2))) : Infinity;
+    const selfOpacity = THREE.MathUtils.clamp((1 - projectedHeight) / .4, 0, 1);
+    if (self) (self.material as THREE.SpriteMaterial).opacity = selfOpacity;
+    this.selfRoot.visible = this.cameraMode === 'third' && distance >= 65 && !!self && selfOpacity > .02;
+    this.viewCamera.updateMatrixWorld(true);
+    this.host.dataset.cameraMode = this.cameraMode;
+    this.host.dataset.fieldOfView = String(this.camera.fov);
+    this.host.dataset.cameraDistance = distance.toFixed(1);
+    this.host.dataset.selfAvatarVisible = String(this.selfRoot.visible);
+    this.host.dataset.selfAvatarOpacity = selfOpacity.toFixed(3);
+  }
   setWalking(value: boolean) { this.walking = value; this.velocityY = 0; if (value) this.floor(true); }
   setAnimations(value: boolean) { this.runtime.enabled = value; }
   setAudio(enabled: boolean, volume: number) { this.audio.configure(enabled, volume); }
@@ -476,13 +584,21 @@ export class WorldViewer {
     const width = Math.max(1, this.host.clientWidth), height = Math.max(1, this.host.clientHeight);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+    this.viewCamera.aspect = this.camera.aspect;
+    this.viewCamera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
+    // Targets created at a previous aspect ratio otherwise stretch portal views.
+    for (const target of this.portalTargets.values()) {
+      const targetWidth = Math.min(768, width);
+      target.setSize(targetWidth, Math.max(128, Math.round(targetWidth / this.camera.aspect)));
+    }
   }
 
   private pickObject(event: PointerEvent) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const point = new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
-    this.ray.setFromCamera(point, this.camera);
+    this.updateViewCamera();
+    this.ray.setFromCamera(point, this.viewCamera);
     this.ray.far = 10_000;
     const hit = this.ray.intersectObjects(this.active?.meshes ?? []).find(value => this.visible(value.object));
     if (hit) {
@@ -545,11 +661,16 @@ export class WorldViewer {
       mesh.material = this.portalMaterials.get(key)!;
       return true;
     };
-    for (const mesh of this.portals) if (rendered < 6 && render(mesh, this.camera, [], 0)) rendered++;
+    for (const mesh of this.portals) if (rendered < 6 && render(mesh, this.viewCamera, [], 0)) rendered++;
     this.host.dataset.portalViews = String(rendered);
   }
 
   setPeers(players: PlayerState[], selfId: string | null) {
+    const self = players.find(player => player.id === selfId);
+    if (self) {
+      this.setSelfAvatar(self.avatarId);
+      if ((self.gestureUntil ?? 0) > this.selfGesture.until) this.selfGesture = { name: self.gesture ?? null, until: self.gestureUntil! };
+    }
     const others = players.filter(player => player.id !== selfId && player.roomId === this.currentRoomId);
     const ids = new Set(others.map(p => p.id));
     this.host.dataset.peers = String(others.length);
@@ -597,11 +718,18 @@ export class WorldViewer {
       sprite.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
       sprite.scale.y = sprite.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
     }
+    const self = this.selfRoot.children[0] as THREE.Sprite | undefined;
+    if (self) {
+      const gesture = this.selfGesture.until > Date.now() ? this.selfGesture.name : null;
+      self.position.y = self.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(time / 110) * 12 : 0);
+      self.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
+      self.scale.y = self.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
+    }
   }
 
   private emitStats(fps: number) {
     this.callbacks.stats({ position: [Math.round(this.camera.position.x), Math.round(-this.camera.position.z), Math.round(this.camera.position.y)],
-      meshes: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, fps, yaw: this.yaw });
+      meshes: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, fps, yaw: this.yaw, roomId: this.currentRoomId ?? undefined });
     this.host.dataset.actionsExecuted = String(this.runtime.actionCount);
   }
 
@@ -614,13 +742,13 @@ export class WorldViewer {
     const side = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'));
     const direction = new THREE.Vector3(side * Math.cos(this.yaw) - forward * Math.sin(this.yaw), 0,
       -side * Math.sin(this.yaw) - forward * Math.cos(this.yaw));
-    const step = (this.keys.has('ShiftLeft') ? 700 : 350) * dt;
+    const step = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 700 : 350) * dt;
     if (direction.lengthSq()) {
       direction.normalize();
       const delta = direction.multiplyScalar(step), next = this.camera.position.clone().add(delta);
       let crossed = false;
       if (time > this.portalCooldown) for (const portal of this.portals) {
-        if (this.visible(portal) && crossesPortal(this.camera.position, next, portal.matrixWorld) && this.destination(portal.userData.node)) {
+        if (this.visible(portal) && (portal.userData.node.type !== 'AnimatingDoor' || portal.parent?.userData.doorOpen) && crossesPortal(this.camera.position, next, portal.matrixWorld) && this.destination(portal.userData.node)) {
           this.camera.position.copy(next); this.travel(portal); crossed = true; break;
         }
       }
@@ -633,20 +761,21 @@ export class WorldViewer {
     if (this.walking) this.floor(false, dt);
     else this.camera.position.y += (Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))) * step;
     this.runtime.tick(dt, this.camera.position);
+    this.audio.update(this.camera.position);
     this.root.updateMatrixWorld(true);
     for (const mesh of this.active?.meshes ?? []) if (mesh.userData.hologram) {
       const local = mesh.parent!.worldToLocal(this.camera.position.clone());
       mesh.rotation.z = Math.atan2(local.y, local.x) - Math.PI / 2;
     }
     this.orient();
-    this.camera.updateMatrixWorld(true);
+    this.updateViewCamera();
     if (++this.renderedFrames % 3 === 0) this.renderPortals();
     this.animatePeers(dt, time);
-    this.backgroundRoot.position.copy(this.camera.position);
+    this.backgroundRoot.position.copy(this.viewCamera.position);
     this.renderer.clear();
-    this.renderer.render(this.backgroundScene, this.camera);
+    this.renderer.render(this.backgroundScene, this.viewCamera);
     this.renderer.clearDepth();
-    this.renderer.render(this.scene, this.camera);
+    this.renderer.render(this.scene, this.viewCamera);
     if (time - this.lastStats > 350) {
       this.emitStats(dt > 0 ? Math.round(1 / dt) : 0);
       this.lastStats = time;
@@ -666,7 +795,14 @@ export class WorldViewer {
     this.portalTargets.forEach(value => value.dispose());
     this.extraMaterials.forEach(value => value.dispose());
     this.extraTextures.forEach(value => value.dispose());
+    const runtimeMaterials = new Set<THREE.Material>();
+    for (const view of this.views.values()) view.root.traverse(object => {
+      for (const material of object.userData.legacyMaterials ?? []) runtimeMaterials.add(material);
+    });
+    runtimeMaterials.forEach(material => material.dispose());
     this.setPeers([], null);
+    for (const child of this.selfRoot.children) if (child instanceof THREE.Sprite) child.material.dispose();
+    this.selfRoot.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

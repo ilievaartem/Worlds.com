@@ -122,6 +122,35 @@ summary { cursor: pointer; }
 .world-brand div { min-width: 0; }
 .world-brand div > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 145px; }
 .destination-list button:disabled { opacity: .55; cursor: default; }
+.transport { flex-wrap: wrap; }
+.player-shell:fullscreen { width:100vw; height:100dvh; border:0; }
+.room-minimap { position:absolute;right:13px;bottom:15px;width:154px;height:171px;background:#102a31e8;border:1px solid #769a80;z-index:2;box-shadow:0 3px 12px #0005; }
+.room-minimap svg { display:block;width:100%;height:154px; }
+.room-minimap>span { display:block;text-align:center;font-size:9px;color:#c4d6bc;line-height:15px;white-space:nowrap; }
+.room-map-drawing { position:relative;width:100%;aspect-ratio:1; }
+.room-map-drawing svg { height:100%; }
+.room-map-drawing>button { position:absolute;transform:translate(-50%,-50%);padding:0;background:#cbe4bf;color:#265540;border:1px solid #203e31;width:17px;height:17px;border-radius:50%;font-size:11px;line-height:13px; }
+.room-map-drawing>button:disabled { opacity:.45;cursor:default; }
+.typing-indicator { font-size:11px;line-height:16px;padding:0 10px;color:#58745d;min-height:16px;background:#e2eadb; }
+.chat-action { font-style:italic;color:#6b526e; }
+.chat-messages .chat-action strong { color:#74567c; }
+.chat-private { background:#e2e4f0;border-left:2px solid #aeb3d0;padding-left:4px; }
+.directory-list { display:grid;gap:7px;max-height:50dvh;overflow:auto;margin-top:15px; }
+.directory-list button { display:flex;align-items:center;justify-content:space-between;gap:18px;text-align:left;background:#cfddc8;color:#244c38;border:1px solid #9fb79b;padding:12px;font-size:14px; }
+.directory-list button span { font-size:12px;max-width:45%;text-align:right; }
+.directory-world-id { display:block;font-size:11px;line-height:1.6;overflow-wrap:anywhere;opacity:.8; }
+.bookmark-tools { display:flex;align-items:center;flex-wrap:wrap;gap:12px;margin:20px 0 10px; }
+.bookmark-tools button,.settings-panel>button { background:#cfddc8;border:1px solid #9fb79b;padding:9px 12px;color:#244c38;font-size:14px; }
+.bookmark-tools label { display:grid;gap:5px;font-size:14px; }
+.bookmark-tools input { max-width:100%;font-size:13px; }
+.place-notice { user-select:all;overflow-wrap:anywhere;white-space:pre-wrap;background:#d3dec9;padding:8px;font-size:13px; }
+.place-notice:empty { display:none; }
+.bookmark-row { display:flex;gap:6px; }
+.bookmark-row>button:first-child { flex:1; }
+.bookmark-row>button:last-child { flex:0 0 42px;text-align:center; }
+.settings-panel label,.dialog-body>label { display:grid;gap:5px;margin:14px 0;font-size:15px; }
+.settings-panel select,.settings-panel input[type="search"],.dialog-body>label input { font:14px Tahoma,sans-serif;min-height:35px;border:1px solid #9fb79b;padding:6px;background:#edf3e6;color:#244c38;max-width:100%; }
+@media(max-width:650px){.room-minimap{width:118px;height:135px;right:7px;bottom:7px}.room-minimap svg{height:118px}.room-minimap>span{font-size:7px}.transport{max-height:132px;overflow:auto}.directory-list button{font-size:14px}.bookmark-tools{align-items:flex-start;flex-direction:column}.chat-console{min-height:110px}.gesture-buttons{overflow-x:auto;max-width:60%}}
 .menubar button { flex-shrink: 0; }
 .history-buttons { display: flex; gap: 3px; }
 .history-buttons button { width: 29px; height: 28px; border: 2px outset #ecf0e9; background: #d5dfd4; font-size: 22px; line-height: 20px; }

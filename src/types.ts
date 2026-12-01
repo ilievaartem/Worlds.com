@@ -11,10 +11,16 @@ export interface LegacyObject {
   repeat?: number;
   continuous?: boolean;
   stopDistance?: number;
+  attenuate?: boolean;
+  sourcePosition?: [number, number, number];
   target?: number;
   targetName?: string;
+  targetRoom?: string | null;
   property?: string;
   value?: string | boolean | number;
+  valuePoint?: number | null;
+  nextAction?: number;
+  singleTrigger?: boolean;
   perFrame?: number;
   openSoundUrl?: string | null;
   closeSoundUrl?: string | null;
@@ -133,6 +139,7 @@ export interface WorldData {
 }
 
 export interface ViewStats {
+  roomId?: number;
   position: [number, number, number];
   meshes: number;
   triangles: number;

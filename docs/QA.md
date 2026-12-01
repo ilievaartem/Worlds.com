@@ -130,3 +130,43 @@ parity. Sound attenuation through rooms and CD playback are not reproduced.
 Local ignore uses a display name, not an authenticated identity. Browser
 MIDI uses the Freepats instrument set rather than the original Windows synth.
 See COMPARISON.md and FEATURES.md; no claim of a complete 1922a11 port is made.
+
+## v0.4 verification — 2026-12-01
+
+- The integrated suite passed **50 tests** in Docker (8 minutes), including
+  every prepared world/default room, all 25 Ground Zero rooms, original paired
+  portal travel, three-browser public/private chat, music and mobile controls.
+- After visual review, the self billboard was made to fade when its projected
+  size would obstruct the view near a wall, and room-directory entries gained
+  the archive world path to distinguish matching display names. The 15 affected
+  navigation/camera/client/social scenarios were rechecked. One repeat-run test
+  needed a unique action marker because previous public history is intentionally
+  retained; that test then passed against the already populated server.
+- All **17 Python importer/reader regressions** passed. No source ZIP or imported
+  resource was changed, and a fresh import was not required.
+- Strict TypeScript checking and the complete production build passed, including
+  the unchanged imported public assets. Dependency audit reported **0 vulnerabilities**.
+  Copying those assets across the Windows Docker bind mount can take a few minutes.
+- The fixture camera tests cover logical pose invariance, FOV/distance limits,
+  camera-wall/portal collision, close-avatar fading, closed animated-door travel
+  prevention and cancelled pointers. Runtime tests cover original archive actions
+  plus bounded property interpolation, final frames, legacy loops, action owners,
+  source-graph immutability and media lifecycle/distance attenuation.
+- API/WebSocket tests cover the live directory, room-scoped typing expiry and AFK,
+  malformed join IDs, identical room names in separate worlds, public action
+  replay, strict whisper recipient validation, no private-history leakage and
+  preservation of received whispers when editing the profile.
+- Client checks exercise native-coordinate URLs, portable bookmark files and
+  malformed imports, corrupt/disabled storage, real loopback Clipboard, preference
+  persistence, minimap geometry and local chat commands.
+- Reviewed `artifacts/v04-third-person-minimap.png`, `v04-directory.png`,
+  `v04-camera-settings.png` and `v04-mobile.png`. Regenerate using:
+  `docker compose --profile test run --rm test node tools/capture_v04.mjs`.
+
+An initial overlapping build restarted the web service during one browser run;
+its network failures were discarded and the complete suite rerun on stable
+services. Do not restart `web` while a test container shares its network namespace.
+
+Limits remain: bitmap avatars rather than skeletons, a static geometry minimap,
+ephemeral guest chat, no historical accounts, editor/export, complete MOV, exact
+mirrors/physics/lighting, stereo panning or cross-room sound propagation.
