@@ -5,7 +5,7 @@ type Bindings = {
   texture: (target: THREE.Object3D, url: string) => void;
   teleport: (action: LegacyObject) => void;
   message: (text: string) => void;
-  avatar: () => void;
+  avatar: (source?: string) => void;
   external: (url: string) => void;
   sound?: (action: LegacyObject) => void;
 };
@@ -222,7 +222,7 @@ export class LegacyRuntime {
       target.userData.bumpable = action.targetBumpable ?? true;
     } else if (action.type === 'TeleportAction') this.bindings.teleport(action);
     else if (['PrintAction', 'TalkAction'].includes(action.type)) this.bindings.message(action.action ?? '');
-    else if (action.type === 'SelectAvatarAction') this.bindings.avatar();
+    else if (action.type === 'SelectAvatarAction') this.bindings.avatar(action.world);
     else if (['SendURLAction', 'OpenURLAction'].includes(action.type) && action.destination) this.bindings.external(action.destination);
     else if (action.type === 'Sound') {
       const owner = this.owners.get(id), source = owner === undefined ? undefined : this.nodes.get(owner);

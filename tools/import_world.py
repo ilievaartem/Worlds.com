@@ -298,7 +298,7 @@ class Importer:
             "limitations": ["Independent local room server; no original servers are contacted",
                             "Only a documented subset of original actions is interpreted",
                             "MOV textures display their first frame; AnimateAction frame lists are exported",
-                            "Binary avatars and some texture variants remain unsupported"],
+                            "Binary static RWG and some texture variants remain unsupported"],
             "issues": self.issues[issue_start:],
         }
         tracks = []
@@ -374,6 +374,8 @@ class Importer:
         manifest['report']['totalObjects'] = len(manifest['graph']['objects'])
         manifest['report']['totalTextures'] = len({v for v in self.texture_cache.values() if v})
         manifest['report']['totalModels'] = sum(v is not None for v in self.model_cache.values())
+        from import_avatars import export_avatars
+        export_avatars(self, manifest)
         (self.output / "world.json").write_text(json.dumps(manifest, ensure_ascii=False, allow_nan=False), encoding="utf-8")
         report = manifest['report']
         (self.output / "report.json").write_text(json.dumps({**report, 'worlds': manifest['worlds'], 'catalog': manifest['catalog']}, indent=2, ensure_ascii=False), encoding="utf-8")
@@ -388,6 +390,19 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, default=Path("public/imported"))
     parser.add_argument('--include', action='append', default=[], help='Additional archive .world path to import')
     parser.add_argument('--all-worlds', action='store_true', help='Import resources for every readable world; can be slow and large')
+    parser.add_argument('--avatars-only', action='store_true', help='Update articulated avatar assets in an existing import')
     args = parser.parse_args()
     with zipfile.ZipFile(args.archive) as archive:
-        Importer(archive, args.output).run(args.world, args.include, args.all_worlds)
+        importer = Importer(archive, args.output)
+        if args.avatars_only:
+            from import_avatars import export_avatars
+            manifest = json.loads((args.output / 'world.json').read_text(encoding='utf-8'))
+            print(json.dumps(export_avatars(importer, manifest), indent=2))
+            (args.output / 'world.json').write_text(json.dumps(manifest, ensure_ascii=False, allow_nan=False), encoding='utf-8')
+            report_path = args.output / 'report.json'
+            if report_path.exists():
+                report = json.loads(report_path.read_text(encoding='utf-8'))
+                report.update(avatarRestoration=manifest['report']['avatarRestoration'], limitations=manifest['report']['limitations'])
+                report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
+        else:
+            importer.run(args.world, args.include, args.all_worlds)

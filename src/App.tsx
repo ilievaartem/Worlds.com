@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import { WorldViewer } from './WorldViewer';
-import type { ViewStats, WorldData } from './types';
+import type { AvatarOutfit, AvatarSlot, ViewStats, WorldData } from './types';
+import { AvatarPreview } from './AvatarPreview';
+import { avatarSlotLabels, validOutfit } from './AvatarActor';
 import { useRoomConnection } from './useRoomConnection';
 import { saved, saveStored } from './storage';
 import { bookmarkFile, downloadJson, locationUrl, readBookmarkFile, roomFromUrl } from './navigation';
@@ -21,9 +23,12 @@ export function App() {
   const [sidebar, setSidebar] = useState(false);
   const [events, setEvents] = useState<string[]>(['Запуск браузерного перегляду…']);
   const [renderError, setRenderError] = useState('');
-  const [profile, setProfile] = useState(() => saved('worlds-profile', { name: `Гість-${Math.random().toString(16).slice(2, 6)}`, avatarId: 'penguin' }));
+  const [profile, setProfile] = useState(() => saved<{name:string;avatarId:string;outfit?:AvatarOutfit}>('worlds-profile', { name: `Гість-${Math.random().toString(16).slice(2, 6)}`, avatarId: 'penguin', outfit:{} }));
   const [draftName, setDraftName] = useState(profile.name);
   const [draftAvatar, setDraftAvatar] = useState(profile.avatarId);
+  const [draftOutfit,setDraftOutfit] = useState<AvatarOutfit>(profile.outfit ?? {});
+  const [avatarAnimation,setAvatarAnimation] = useState('idle');
+  const [previewAnimation,setPreviewAnimation] = useState('idle');
   const [chatText, setChatText] = useState('');
   const [recipient, setRecipient] = useState('');
   const [consoleTab, setConsoleTab] = useState<'chat' | 'log'>('chat');
@@ -54,7 +59,7 @@ export function App() {
   const [actionOptions, setActionOptions] = useState<{ id: number; name: string }[]>([]);
   const [externalUrl, setExternalUrl] = useState('');
   const chatLog = useRef<HTMLDivElement>(null);
-  const online = useRoomConnection(roomId, profile.name, profile.avatarId, stats);
+  const online = useRoomConnection(roomId, profile.name, profile.avatarId, stats, data ? validOutfit(data,profile.avatarId,profile.outfit) : {});
   const host = useRef<HTMLDivElement>(null);
   const viewer = useRef<WorldViewer | null>(null);
   const shell = useRef<HTMLElement>(null);
@@ -110,14 +115,19 @@ export function App() {
           else log(`Кімната ${name} недоступна в цьому імпорті.`);
         },
         status: log,
-        avatar: () => setPanel('avatar'),
+        avatar: source => {
+          const name=source?.match(/^avatar:([a-z0-9_-]+)[.]/i)?.[1]?.toLowerCase();
+          const original=data.avatars?.find(a=>a.id==='3d-'+name);
+          if(original){setProfile(previous=>{const next={...previous,avatarId:original.id,outfit:{}};saveStored('worlds-profile',next);return next;});log(`Обрано оригінальний персонаж: ${original.label}.`);}
+          else {if(source)log(`Цього персонажа немає в архіві: ${source}`);setPanel('avatar');}
+        },
         external: url => { setExternalUrl(url); setPanel('external'); },
       });
       viewer.current = instance;
       instance.setWalking(walking); instance.setAnimations(animations);
       instance.setWireframe(wireframe); instance.setPixelated(pixelated);
       instance.setCameraMode(cameraMode); instance.setFieldOfView(fieldOfView);
-      instance.setThirdPersonDistance(cameraDistance); instance.setSelfAvatar(profile.avatarId);
+      instance.setThirdPersonDistance(cameraDistance); instance.setSelfAvatar(profile.avatarId,profile.outfit);
       return () => { instance.dispose(); viewer.current = null; };
     } catch (reason) {
       setRenderError(`Не вдалося запустити 3D. Увімкніть WebGL та апаратне прискорення браузера. ${String(reason)}`);
@@ -149,7 +159,7 @@ export function App() {
   useEffect(() => { viewer.current?.setCameraMode(cameraMode); saveStored('worlds-camera', cameraMode); }, [cameraMode]);
   useEffect(() => { viewer.current?.setFieldOfView(fieldOfView); saveStored('worlds-fov', fieldOfView); }, [fieldOfView]);
   useEffect(() => { viewer.current?.setThirdPersonDistance(cameraDistance); saveStored('worlds-camera-distance', cameraDistance); }, [cameraDistance]);
-  useEffect(() => { viewer.current?.setSelfAvatar(profile.avatarId); }, [profile.avatarId]);
+  useEffect(() => { viewer.current?.setSelfAvatar(profile.avatarId,profile.outfit); }, [profile.avatarId,profile.outfit]);
   useEffect(() => { saveStored('worlds-minimap', minimap); }, [minimap]);
   useEffect(() => {
     const stop = () => { if (document.hidden) viewer.current?.stopMovement(); };
@@ -248,14 +258,14 @@ export function App() {
   return <main className="player-shell" ref={shell}>
     <header className="titlebar">
       <div className="app-title"><span className="app-icon" aria-hidden="true">W</span><span>WorldsPlayer <span className="title-secondary">/ Browser Restoration</span></span></div>
-      <span className="version-tag">LOCAL · v0.4</span>
+      <span className="version-tag">LOCAL · v0.5</span>
     </header>
 
     <nav className="menubar" aria-label="Головне меню">
       <button data-testid="home" onClick={home} disabled={!data}>Ground Zero</button>
       <button data-testid="worlds" onClick={() => openPanel('worlds')} disabled={!data}>Світи</button>
       <button data-testid="portals" onClick={() => openPanel('portals')} disabled={!data}>Переходи</button>
-      <button data-testid="avatar" onClick={() => { setDraftName(profile.name); setDraftAvatar(profile.avatarId); openPanel('avatar'); }}>Персонаж</button>
+      <button data-testid="avatar" onClick={() => { setDraftName(profile.name); setDraftAvatar(profile.avatarId); setDraftOutfit(profile.outfit ?? {}); openPanel('avatar'); }}>Персонаж</button>
       <button data-testid="actions" onClick={() => openPanel('actions')} disabled={!data}>Дії</button>
       <button data-testid="bookmarks" onClick={() => openPanel('bookmarks')}>Закладки</button>
       <button data-testid="people" onClick={() => openPanel('people')}>Люди й кімнати</button>
@@ -312,6 +322,7 @@ export function App() {
         <section className="event-console chat-console" style={{ height: `min(${chatHeight}px, 40dvh)` }} aria-label="Чат і журнал">
           <div className="console-title"><div className="console-tabs"><button data-testid="chat-tab" aria-pressed={consoleTab === 'chat'} onClick={() => setConsoleTab('chat')}>Чат кімнати</button><button data-testid="log-tab" aria-pressed={consoleTab === 'log'} onClick={() => setConsoleTab('log')}>Журнал</button></div><div className="gesture-buttons">{[['wave', 'Помахати'], ['dance', 'Танець'], ['bow', 'Уклін']].map(([id, label]) => <button key={id} data-testid={`gesture-${id}`} onClick={() => { online.emote(id); }}>{label}</button>)}<button data-testid="away-toggle" aria-pressed={online.isAway} onClick={()=>online.away(!online.isAway)}>{online.isAway?'Повернувся':'Відійшов'}</button></div></div>
           {consoleTab === 'chat' ? <>
+            {data?.avatars?.find(a=>a.id===profile.avatarId)?.kind==='skeletal'&&<div className="avatar-motion-bar"><select data-testid="avatar-motion" aria-label="Оригінальний рух або поза" value={avatarAnimation} onChange={event=>setAvatarAnimation(event.target.value)}><option value="idle">Спокій</option>{data.avatarAnimations?.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select><button data-testid="avatar-motion-play" onClick={()=>online.emote(avatarAnimation==='idle'?null:avatarAnimation)}>Рух</button><button data-testid="avatar-pose-hold" onClick={()=>online.emote(avatarAnimation==='idle'?null:avatarAnimation,true)}>Зберегти кінцеву позу</button><button data-testid="avatar-motion-stop" onClick={()=>online.emote(null)}>Стати рівно</button></div>}
             <div className="chat-messages" data-testid="chat-messages" ref={chatLog} role="log" aria-live="polite">
               {!visibleMessages.length && <p className="chat-empty">У цій кімнаті ще немає повідомлень. Відкрийте сайт в іншому браузері, щоб зустрітися.</p>}
               {visibleMessages.map(message => <p key={message.id} className={message.kind==='action'?'chat-action':message.to?'chat-private':''}><span className="chat-time">{new Date(message.at).toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}</span> <strong>{message.kind==='action'?'* ':''}{message.name}{message.to ? ` (приватно${message.recipientName?` → ${message.recipientName}`:''})` : ''}{message.kind==='action'?' ':':'}</strong> <span>{message.text}</span></p>)}
@@ -332,7 +343,7 @@ export function App() {
       <aside className={`sidebar ${sidebar ? 'sidebar-open' : ''}`} aria-label="Кімнати Ground Zero">
         <div className="world-brand"><span className="world-orbit">W</span><div><strong>WORLDS</strong><span>{worldName}</span></div></div>
         <div className="sidebar-heading"><span>ДОСЛІДЖУВАТИ</span><span className="room-count">{worldRooms.length}</span></div>
-        <div className="self-profile"><img src={data?.avatars?.find(a => a.id === profile.avatarId)?.url} alt="" /><span data-testid="profile-name">{profile.name}</span><button data-testid="bookmark-current" aria-label="Зберегти кімнату" aria-pressed={roomId !== null && bookmarks.includes(roomId)} onClick={toggleBookmark}>☆</button></div>
+        <div className="self-profile">{data?.avatars?.find(a=>a.id===profile.avatarId)?.kind==='skeletal'?<span className="profile-3d-icon" aria-label="3D-персонаж">♙</span>:<img src={data?.avatars?.find(a => a.id === profile.avatarId)?.url} alt="" />}<span data-testid="profile-name">{profile.name}</span><button data-testid="bookmark-current" aria-label="Зберегти кімнату" aria-pressed={roomId !== null && bookmarks.includes(roomId)} onClick={toggleBookmark}>☆</button></div>
         <label className="search-label"><span className="sr-only">Знайти кімнату</span><input data-testid="room-search" type="search" placeholder="Знайти кімнату…" value={query} onChange={event => setQuery(event.target.value)} /></label>
         <div className="room-list" data-testid="room-list">
           {worldRooms.filter(room => room.name.toLowerCase().includes(query.toLowerCase())).sort((a, b) => a.name.localeCompare(b.name)).map(room =>
@@ -379,10 +390,12 @@ export function App() {
           <label>Пошук у повідомленнях<input data-testid="chat-search" type="search" value={chatQuery} onChange={e=>setChatQuery(e.target.value)}/></label><button data-testid="chat-export" onClick={()=>downloadJson({world:currentWorldId,room:roomName,messages:visibleMessages},'worlds-chat.json')}>Завантажити видимий чат JSON</button><button data-testid="chat-clear" onClick={()=>online.clearMessages()}>Очистити лише мій екран</button><p>Команди: /me дія, /say текст, /w "ім’я з пробілами" текст, /wave, /dance, /bow, /afk, /back, /clear, /where, /help. Експорт містить лише видимі вам повідомлення поточного сеансу.</p>
           <h2>Ігноровані імена</h2><p>Повідомлення цих імен приховані лише у вашому браузері. Це локальний фільтр за іменем, а не блокування облікового запису.</p>{muted.length ? muted.map(name => <button key={name} data-testid={`unmute-${name}`} onClick={() => toggleMute(name)}>Знову читати: {name}</button>) : <p>Список порожній.</p>}
         </div>}
-        {panel === 'help' && <><p>Натисніть на світ, щоб передати йому керування.</p><dl className="key-guide"><dt>W / S</dt><dd>Уперед / назад</dd><dt>A / D</dt><dd>Рух убік</dd><dt>← / →</dt><dd>Поворот камери</dd><dt>Миша / дотик</dt><dd>Перетягніть для огляду</dd><dt>Q / E</dt><dd>Нижче / вище в режимі «Політ»</dd><dt>Shift</dt><dd>Швидший рух</dd></dl><p>Крізь внутрішні портали можна пройти або натиснути на них. Меню «Переходи» показує доступні виходи. На інтерактивні об’єкти можна натискати; двері реагують на наближення.</p><p>«Ходьба» вмикає підлогу й гравітацію; «Політ» дозволяє вільний огляд. Чат працює між відкритими браузерами в одній кімнаті. У меню «Персонаж» змініть ім’я та аватар.</p><p className="dialog-note">Меню «Світи» відкриває каталог та імпортовані світи. Звук, музика й висота чату налаштовуються в «Налаштуваннях». Оригінальні скелетні аватари ще не підтримуються. Локальний сервер не підключений до історичної мережі Worlds.</p></>}
-        {panel === 'avatar' && <form className="profile-form" onSubmit={event => { event.preventDefault(); const next = { name: draftName.trim().slice(0, 24) || profile.name, avatarId: draftAvatar }; setProfile(next); saveStored('worlds-profile', next); closePanel(); }}>
+        {panel === 'help' && <><p>Натисніть на світ, щоб передати йому керування.</p><dl className="key-guide"><dt>W / S</dt><dd>Уперед / назад</dd><dt>A / D</dt><dd>Рух убік</dd><dt>← / →</dt><dd>Поворот камери</dd><dt>Миша / дотик</dt><dd>Перетягніть для огляду</dd><dt>Q / E</dt><dd>Нижче / вище в режимі «Політ»</dd><dt>Shift</dt><dd>Швидший рух</dd></dl><p>Крізь внутрішні портали можна пройти або натиснути на них. Меню «Переходи» показує доступні виходи. На інтерактивні об’єкти можна натискати; двері реагують на наближення.</p><p>«Ходьба» вмикає підлогу й гравітацію; «Політ» дозволяє вільний огляд. Чат працює між відкритими браузерами в одній кімнаті. У меню «Персонаж» змініть ім’я, оберіть 3D-аватар і приміряйте вбрання. Рухи й пози доступні над чатом; власного персонажа видно з камерою від третьої особи.</p><p className="dialog-note">Меню «Світи» відкриває каталог та імпортовані світи. Звук, музика й висота чату налаштовуються в «Налаштуваннях». Локальний сервер не підключений до історичної мережі Worlds.</p></>}
+        {panel === 'avatar' && <form className="profile-form" onSubmit={event => { event.preventDefault(); const next = { name: draftName.trim().slice(0, 24) || profile.name, avatarId: draftAvatar, outfit:data ? validOutfit(data,draftAvatar,draftOutfit) : {} }; setProfile(next); saveStored('worlds-profile', next); closePanel(); }}>
           <label>Ім’я у світі<input data-testid="profile-name-input" value={draftName} maxLength={24} required onChange={event => setDraftName(event.target.value)} /></label>
-          <p>Оригінальні аватари-зображення з галереї WorldsPlayer:</p><div className="avatar-grid">{data?.avatars?.map(avatar => <button type="button" key={avatar.id} data-testid={`select-avatar-${avatar.id}`} aria-pressed={draftAvatar === avatar.id} onClick={() => setDraftAvatar(avatar.id)}><img src={avatar.url} alt="" /><span>{avatar.label}</span></button>)}</div>
+          <p>Оригінальні 3D-персонажі WorldsPlayer</p><div className="avatar-grid skeletal-grid">{data?.avatars?.filter(a=>a.kind==='skeletal').map(avatar => <button type="button" key={avatar.id} data-testid={`select-avatar-${avatar.id}`} aria-pressed={draftAvatar === avatar.id} onClick={() => {setDraftAvatar(avatar.id);setDraftOutfit({});setPreviewAnimation('idle');}}><span className="avatar-3d-icon" aria-hidden="true">♙</span><strong>{avatar.label}</strong><small>{avatar.joints} суглобів</small></button>)}</div>
+          {data&&data.avatars?.find(a=>a.id===draftAvatar)?.kind==='skeletal'&&<div className="wardrobe-layout"><AvatarPreview data={data} avatarId={draftAvatar} outfit={draftOutfit} animation={previewAnimation}/><div className="wardrobe-options"><p>Гардероб: поєднуйте оригінальні частини сумісних персонажів.</p>{(Object.keys(avatarSlotLabels) as AvatarSlot[]).map(slot=><label key={slot}>{avatarSlotLabels[slot]}<select data-testid={`wardrobe-${slot}`} value={draftOutfit[slot]??draftAvatar} onChange={event=>setDraftOutfit(previous=>validOutfit(data,draftAvatar,{...previous,[slot]:event.target.value}))}>{data.avatars?.filter(a=>a.kind==='skeletal'&&a.bodyType===data.avatars?.find(v=>v.id===draftAvatar)?.bodyType).map(a=><option key={a.id} value={a.id}>{a.label}{a.id===draftAvatar?' · оригінал':''}</option>)}</select></label>)}<button type="button" data-testid="wardrobe-reset" onClick={()=>setDraftOutfit({})}>Повернути оригінальне вбрання</button><label>Приміряти рух<select data-testid="avatar-preview-animation" value={previewAnimation} onChange={event=>setPreviewAnimation(event.target.value)}><option value="idle">Спокій</option><option value="walk">Ходьба</option><option value="wave">Помахати</option><option value="bow">Уклін</option>{data.avatarAnimations?.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select></label><p className="wardrobe-note">Збережене вбрання видно іншим гравцям. У грі перемкніть камеру на вигляд від третьої особи, щоб побачити себе.</p></div></div>}
+          <p>Аватари-зображення з оригінальної галереї:</p><div className="avatar-grid">{data?.avatars?.filter(a=>a.kind!=='skeletal').map(avatar => <button type="button" key={avatar.id} data-testid={`select-avatar-${avatar.id}`} aria-pressed={draftAvatar === avatar.id} onClick={() => {setDraftAvatar(avatar.id);setDraftOutfit({});}}><img src={avatar.url} alt="" /><span>{avatar.label}</span></button>)}</div>
           <button className="dialog-action" data-testid="save-profile" type="submit">Зберегти персонажа</button>
         </form>}
         {panel === 'portals' && <><p>Ці переходи зчитані з оригінального файлу кімнати. Натисніть вихід або пройдіть крізь нього у 3D-сцені.</p><div className="destination-list">{portalOptions.map(portal => <button data-testid={`portal-${portal.id}`} key={portal.id} disabled={!portal.available} onClick={() => { viewer.current?.goPortal(portal.id); closePanel(); }}><strong>{portal.room}</strong><span>{portal.name}{portal.world && ` · ${portal.world}`}{!portal.available && ' · світ або парний портал ще недоступний'}</span></button>)}</div>{!portalOptions.length && <p>У цієї кімнати немає підтримуваних переходів.</p>}</>}
@@ -392,7 +405,7 @@ export function App() {
         {panel === 'map' && <><div className="original-map-crop"><img className="original-map" src="/imported/ui/groundzero-map.gif" alt="Оригінальна панель переходів між світами з архіву WorldsPlayer" /></div><p>Оригінальна панель переходів. Оберіть імпортований світ нижче або знайдіть інші в меню «Світи».</p><div className="destination-list">{data?.worlds?.map(w => <button key={w.id} data-testid={`map-world-${w.id}`} onClick={() => visitWorld(w.id)}>{w.name}<span>{w.rooms.length} кімнат · {w.id}</span></button>)}</div></>}
         {panel === 'report' && data && activeReport && <><p className="report-intro">Імпортовано справжні ресурси <strong>{activeReport.worldFile}</strong>. Старий клієнт і його сервери не запускаються.</p>
           <div className="report-grid"><div><strong>{activeReport.roomCount}</strong><span>кімнат</span></div><div><strong>{activeReport.objectCount}</strong><span>об’єктів</span></div><div><strong>{activeReport.modelsConverted}</strong><span>моделей</span></div><div><strong>{activeReport.texturesConverted}</strong><span>текстур</span></div></div>
-          <h2>Поточні можливості</h2><p>Каталог: {data.catalog?.length ?? 1} файлів; імпортовано {data.worlds?.length ?? 1} світів, {data.rooms.length} кімнат. Переходи між доступними світами, оригінальні звуки та основні дії підтримуються.</p><h2>Що ще потрібно відновити</h2><ul><li>Скелетні аватари, оригінальні пози та деякі MOV-текстури.</li><li>Повну сумісність усіх світів, точні дзеркала та фізику.</li><li>Акаунти, постійне збереження чату, пошту та редактор світів.</li></ul>
+          <h2>Поточні можливості</h2><p>Каталог: {data.catalog?.length ?? 1} файлів; імпортовано {data.worlds?.length ?? 1} світів, {data.rooms.length} кімнат. Переходи між доступними світами, оригінальні звуки та основні дії підтримуються.</p><p>Оригінальних 3D-персонажів: {data.avatars?.filter(a=>a.kind==='skeletal').length??0}; анімацій: {data.avatarAnimations?.length??0}. Гардероб доступний у меню «Персонаж».</p><h2>Що ще потрібно відновити</h2><ul><li>Решту моделей персонажів, довільні коди аватарів, міміку та деякі MOV-текстури.</li><li>Повну сумісність усіх світів, точні дзеркала та фізику.</li><li>Акаунти, постійне збереження чату, пошту та редактор світів.</li></ul>
           <details data-testid="import-issues"><summary data-testid="import-issues-toggle">Зауваження імпорту ({activeReport.issues.length})</summary><ul className="issue-list">{activeReport.issues.map((issue, i) => <li key={i}><code>{issue.source}</code><span>{issue.detail}</span></li>)}</ul></details>
           <a data-testid="download-report" href="/imported/report.json" download="worlds-import-report.json">Завантажити звіт JSON</a>
         </>}

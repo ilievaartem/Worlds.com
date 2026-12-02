@@ -8,11 +8,24 @@ export class RoomService {
     this.worlds = world.worlds ?? [{ id: 'GroundZero/groundzero.world', name: world.name, rooms: world.rooms.map(r => r.id) }];
     this.catalog = world.catalog ?? [];
     this.avatars = new Set((world.avatars ?? [{ id: 'penguin' }]).map(a => a.id));
+    this.avatarDefinitions = new Map((world.avatars ?? []).map(a => [a.id,a]));
+    this.avatarAnimations = new Map((world.avatarAnimations ?? []).map(a => [a.id,a]));
+  }
+  outfit(avatarId, input) {
+    if (input === undefined) return {};
+    if (!input || typeof input !== 'object' || Array.isArray(input) || Object.keys(input).length > 4) throw new Error('Некоректний гардероб');
+    const avatar = this.avatarDefinitions.get(avatarId), result = {};
+    for (const [slot,id] of Object.entries(input)) {
+      const source = this.avatarDefinitions.get(id);
+      if (!['upper','lower','shoes','head'].includes(slot) || typeof id !== 'string' || avatar?.kind !== 'skeletal' || source?.kind !== 'skeletal' || source.bodyType !== avatar.bodyType) throw new Error('Несумісна частина вбрання');
+      if (id !== avatarId) result[slot] = id;
+    }
+    return result;
   }
   public(session) {
-    const { id, name, avatarId, roomId, position, yaw, gesture, gestureUntil } = session;
+    const { id, name, avatarId, roomId, position, yaw, gesture, gestureUntil, gestureStarted, outfit = {} } = session;
     return { id, name, avatarId, roomId, position, yaw, gesture, gestureUntil,
-      away: Boolean(session.away), typing: !session.away && (session.typingUntil ?? 0) > Date.now() };
+      gestureStarted, outfit, away: Boolean(session.away), typing: !session.away && (session.typingUntil ?? 0) > Date.now() };
   }
   send(session, value) {
     if (session.socket.readyState === 1) session.socket.send(JSON.stringify(value));
@@ -41,9 +54,12 @@ export class RoomService {
     if (!room) throw new Error('Невідома кімната');
     const oldRoom = current?.roomId;
     const changedRoom = oldRoom !== room.id;
+    const avatarId = this.avatars.has(input.avatarId) ? input.avatarId : [...this.avatars][0];
+    const outfit = this.outfit(avatarId,input.outfit);
     const session = current ?? { id: randomUUID(), socket, position: [0, 0, 0], yaw: 0, chatTimes: [] };
     session.name = clean(input.name, 24) || `Гість-${session.id.slice(0, 4)}`;
-    session.avatarId = this.avatars.has(input.avatarId) ? input.avatarId : [...this.avatars][0];
+    if (session.avatarId !== avatarId) { session.gesture = null; session.gestureUntil = 0; }
+    session.avatarId = avatarId; session.outfit = outfit;
     session.roomId = room.id;
     if (changedRoom) { session.position = [0, 0, 0]; session.gesture = null; session.typingUntil = 0; session.lastPose = 0; }
     this.store.save(session);
@@ -102,9 +118,15 @@ export class RoomService {
         this.broadcast(session.roomId, { type: 'chat', message });
       }
     } else if (input.type === 'emote') {
-      if (!['wave', 'dance', 'bow'].includes(input.gesture)) throw new Error('Невідомий жест');
+      const avatar = this.avatarDefinitions.get(session.avatarId);
+      const map = avatar?.animations ?? {};
+      const clipId = map[input.gesture === 'dance' ? 'dance1' : input.gesture] ?? input.gesture;
+      const clip = this.avatarAnimations.get(clipId);
+      if (input.gesture !== null && !['wave', 'dance', 'bow'].includes(input.gesture) && !(avatar?.kind === 'skeletal' && clip)) throw new Error('Невідомий жест');
+      if (input.hold !== undefined && typeof input.hold !== 'boolean') throw new Error('Некоректний режим пози');
       session.gesture = input.gesture;
-      session.gestureUntil = Date.now() + 5000;
+      session.gestureStarted = Date.now();
+      session.gestureUntil = input.gesture === null ? 0 : Date.now() + (input.hold ? 8 * 60 * 60 * 1000 : clip ? Math.min(clip.duration,120) * 1000 : 5000);
       this.presence(session.roomId);
     } else if (input.type === 'away') {
       if (typeof input.away !== 'boolean') throw new Error('Некоректний стан присутності');

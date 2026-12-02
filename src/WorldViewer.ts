@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import type { LegacyObject, ModelBatch, PlayerState, ViewStats, WorldData } from './types';
+import type { AvatarOutfit, LegacyObject, ModelBatch, PlayerState, ViewStats, WorldData } from './types';
+import { AvatarAssets, AvatarActor, outfitKey } from './AvatarActor';
 import { portalFrame, portalTransform, crossesPortal } from './portalMath';
 import { LegacyRuntime } from './LegacyRuntime';
 import { LegacyAudio } from './LegacyAudio';
@@ -10,7 +11,7 @@ type Callbacks = {
   stats: (value: ViewStats) => void;
   portal: (room: string, id?: number) => void;
   status: (value: string) => void;
-  avatar?: () => void;
+  avatar?: (source?: string) => void;
   external?: (url: string) => void;
 };
 type RoomScene = {
@@ -31,7 +32,12 @@ export class WorldViewer {
   private thirdPersonDistance = 280;
   private selfRoot = new THREE.Group();
   private selfAvatarId = '';
-  private selfGesture: { name: string | null; until: number } = { name: null, until: 0 };
+  private selfOutfitKey = '';
+  private selfAvatarRequest = 0;
+  private avatarAssets: AvatarAssets;
+  private avatarAnimationsEnabled = true;
+  private previousSelfPosition = new THREE.Vector3();
+  private selfGesture: { name: string | null; until: number; started?: number } = { name: null, until: 0 };
   private root = new THREE.Group();
   private keys = new Set<string>();
   private textures = new Map<string, THREE.Texture>();
@@ -91,6 +97,7 @@ export class WorldViewer {
     this.backgroundScene.add(this.backgroundRoot);
     this.renderer.autoClear = false;
     this.audio = new LegacyAudio(callbacks.status);
+    this.avatarAssets = new AvatarAssets(data);
     this.setSelfAvatar(data.avatars?.[0]?.id ?? '');
     this.runtime = new LegacyRuntime(data, {
       texture: (target, url) => target.traverse(child => {
@@ -118,7 +125,7 @@ export class WorldViewer {
         }
         callbacks.portal(room.name, room.id);
       },
-      message: callbacks.status, avatar: () => callbacks.avatar?.(), external: url => callbacks.external?.(url),
+      message: callbacks.status, avatar: source => callbacks.avatar?.(source), external: url => callbacks.external?.(url),
       sound: action => this.audio.play(action),
     });
     const options = { signal: this.abort.signal };
@@ -169,9 +176,10 @@ export class WorldViewer {
     return id === undefined ? undefined : this.data.graph.objects[id];
   }
 
-  private texture(url: string): THREE.Texture {
+  private texture(url: string, avatar = false): THREE.Texture {
     if (!url.startsWith('/imported/')) throw new Error('Unexpected asset URL');
-    let texture = this.textures.get(url);
+    const cacheKey = avatar ? url + ':avatar' : url;
+    let texture = this.textures.get(cacheKey);
     if (!texture) {
       this.pendingTextures++;
       this.host.dataset.assetsReady = 'false';
@@ -184,10 +192,11 @@ export class WorldViewer {
         this.callbacks.status('Не вдалося завантажити одну з текстур. Перевірте імпорт.');
       });
       texture.colorSpace = THREE.SRGBColorSpace;
+      texture.flipY = !avatar;
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
       texture.magFilter = this.pixelated ? THREE.NearestFilter : THREE.LinearFilter;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
-      this.textures.set(url, texture);
+      this.textures.set(cacheKey, texture);
     }
     return texture;
   }
@@ -414,15 +423,32 @@ export class WorldViewer {
     this.thirdPersonDistance = THREE.MathUtils.clamp(value, 120, 600);
     this.updateViewCamera();
   }
-  setSelfAvatar(avatarId: string) {
+  setSelfAvatar(avatarId: string, outfit: AvatarOutfit = {}) {
     const avatar = this.data.avatars?.find(value => value.id === avatarId) ?? this.data.avatars?.[0];
-    if (!avatar || (this.selfAvatarId === avatar.id && this.selfRoot.children.length)) return;
+    if (!avatar || (this.selfAvatarId === avatar.id && this.selfOutfitKey === outfitKey(outfit))) return;
+    const request = ++this.selfAvatarRequest;
+    this.selfOutfitKey = outfitKey(outfit);
     for (const child of [...this.selfRoot.children]) {
+      (child.userData.avatarActor as AvatarActor | undefined)?.dispose();
       if (child instanceof THREE.Sprite) child.material.dispose();
       this.selfRoot.remove(child);
     }
     this.selfAvatarId = avatar.id;
-    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.texture(avatar.url), transparent: true, alphaTest: .1 }));
+    this.host.dataset.selfAvatar = avatar.id;
+    this.host.dataset.selfAvatarKind = avatar.kind ?? 'billboard';
+    this.host.dataset.selfOutfit = this.selfOutfitKey;
+    this.host.dataset.selfAvatarJoints = '0';
+    if (avatar.kind === 'skeletal') {
+      this.pendingTextures++; this.host.dataset.assetsReady = 'false';
+      void this.avatarAssets.actor(avatar,outfit,url=>this.texture(url,true)).then(actor=>{
+        if (request !== this.selfAvatarRequest || this.abort.signal.aborted) { actor.dispose(); return; }
+        this.selfRoot.add(actor.object); this.host.dataset.selfAvatarJoints = String(actor.skeleton.bones.length);
+        void actor.play('idle'); this.updateViewCamera();
+      }).catch(error=>{ if (!this.abort.signal.aborted) this.callbacks.status(`Персонаж: ${error.message}`); })
+        .finally(()=>{ this.pendingTextures--; this.host.dataset.assetsReady = String(this.pendingTextures === 0); });
+      return;
+    }
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: avatar.url ? this.texture(avatar.url) : null, transparent: true, alphaTest: .1 }));
     const aspect = avatar.aspect ?? .8, height = Math.min(180, 240 / aspect);
     sprite.userData.baseHeight = height; sprite.userData.baseWidth = height * aspect;
     sprite.scale.set(height * aspect, height, 1); sprite.position.y = height / 2;
@@ -431,7 +457,7 @@ export class WorldViewer {
     this.updateViewCamera();
   }
   setSelfGesture(gesture: string) {
-    if (['wave', 'dance', 'bow'].includes(gesture)) this.selfGesture = { name: gesture, until: Date.now() + 3000 };
+    this.selfGesture = { name: gesture, until: Date.now() + 5000 };
   }
   private updateViewCamera() {
     this.camera.updateMatrixWorld(true);
@@ -450,12 +476,13 @@ export class WorldViewer {
       this.viewCamera.position.copy(target).addScaledVector(offset.normalize(), distance);
       this.viewCamera.lookAt(target);
     }
-    const self = this.selfRoot.children[0] as THREE.Sprite | undefined;
+    const self = this.selfRoot.children[0];
     // At a wall, a full-size billboard can cover the entire viewport. Fade it
     // according to its projected height rather than merely the camera distance.
     const projectedHeight = self && distance > 0 ? self.userData.baseHeight / (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.viewCamera.fov / 2))) : Infinity;
     const selfOpacity = THREE.MathUtils.clamp((1 - projectedHeight) / .4, 0, 1);
-    if (self) (self.material as THREE.SpriteMaterial).opacity = selfOpacity;
+    if (self instanceof THREE.Sprite) self.material.opacity = selfOpacity;
+    (self?.userData.avatarActor as AvatarActor | undefined)?.setOpacity(selfOpacity);
     this.selfRoot.visible = this.cameraMode === 'third' && distance >= 65 && !!self && selfOpacity > .02;
     this.viewCamera.updateMatrixWorld(true);
     this.host.dataset.cameraMode = this.cameraMode;
@@ -465,7 +492,7 @@ export class WorldViewer {
     this.host.dataset.selfAvatarOpacity = selfOpacity.toFixed(3);
   }
   setWalking(value: boolean) { this.walking = value; this.velocityY = 0; if (value) this.floor(true); }
-  setAnimations(value: boolean) { this.runtime.enabled = value; }
+  setAnimations(value: boolean) { this.runtime.enabled = value; this.avatarAnimationsEnabled = value; }
   setAudio(enabled: boolean, volume: number) { this.audio.configure(enabled, volume); }
   getActions() { return this.runtime.clickables(); }
   activateObject(id: number) { return this.runtime.click(id); }
@@ -520,6 +547,7 @@ export class WorldViewer {
       arrival.setPosition(position);
     }
     this.setRoom(destination.room.id, arrival);
+    if (node.setsAvatar && node.avatarUrl) this.callbacks.avatar?.(node.avatarUrl);
     this.callbacks.portal(destination.room.name, destination.room.id);
   }
 
@@ -668,20 +696,24 @@ export class WorldViewer {
   setPeers(players: PlayerState[], selfId: string | null) {
     const self = players.find(player => player.id === selfId);
     if (self) {
-      this.setSelfAvatar(self.avatarId);
-      if ((self.gestureUntil ?? 0) > this.selfGesture.until) this.selfGesture = { name: self.gesture ?? null, until: self.gestureUntil! };
+      this.setSelfAvatar(self.avatarId,self.outfit);
+      this.selfGesture = { name:self.gesture ?? null,until:self.gestureUntil ?? 0,started:self.gestureStarted };
     }
     const others = players.filter(player => player.id !== selfId && player.roomId === this.currentRoomId);
     const ids = new Set(others.map(p => p.id));
     this.host.dataset.peers = String(others.length);
     for (const [id, group] of this.peers) if (!ids.has(id)) {
+      group.userData.disposed = true;
+      (group.children[0]?.userData.avatarActor as AvatarActor | undefined)?.dispose();
       this.peerRoot.remove(group);
       group.traverse(child => { if (child instanceof THREE.Sprite) { if (child.userData.label) child.material.map?.dispose(); child.material.dispose(); } });
       this.peers.delete(id);
     }
     for (const player of others) {
       let group = this.peers.get(player.id);
-      if (group && (group.userData.avatarId !== player.avatarId || group.userData.name !== player.name)) {
+      if (group && (group.userData.avatarId !== player.avatarId || group.userData.name !== player.name || group.userData.outfitKey !== outfitKey(player.outfit))) {
+        group.userData.disposed = true;
+        (group.children[0]?.userData.avatarActor as AvatarActor | undefined)?.dispose();
         this.peerRoot.remove(group);
         group.traverse(child => { if (child instanceof THREE.Sprite) { if (child.userData.label) child.material.map?.dispose(); child.material.dispose(); } });
         this.peers.delete(player.id); group = undefined;
@@ -690,11 +722,21 @@ export class WorldViewer {
       if (!group) {
         group = new THREE.Group(); group.position.copy(target);
         group.userData.avatarId = player.avatarId; group.userData.name = player.name;
+        group.userData.outfitKey = outfitKey(player.outfit);
         const avatar = this.data.avatars?.find(a => a.id === player.avatarId) ?? this.data.avatars?.[0];
-        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: avatar ? this.texture(avatar.url) : null, transparent: true, alphaTest: .1 }));
+        const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: avatar?.url ? this.texture(avatar.url) : null, transparent: true, alphaTest: .1 }));
         const aspect = avatar?.aspect ?? .8, height = Math.min(180, 240 / aspect);
         sprite.userData.baseHeight = height;
         sprite.scale.set(height * aspect, height, 1); sprite.position.y = height / 2; group.add(sprite);
+        if (avatar?.kind === 'skeletal') {
+          sprite.visible = false;
+          const owner = group;
+          void this.avatarAssets.actor(avatar,player.outfit ?? {},url=>this.texture(url,true)).then(actor=>{
+            if (owner.userData.disposed || this.abort.signal.aborted) { actor.dispose(); return; }
+            owner.remove(sprite); sprite.material.dispose(); owner.add(actor.object);
+            owner.children.splice(owner.children.indexOf(actor.object),1); owner.children.unshift(actor.object);
+          }).catch(error=>{ if (!this.abort.signal.aborted) this.callbacks.status(`Персонаж: ${error.message}`); });
+        }
         const label = document.createElement('canvas'); label.width = 256; label.height = 48;
         const context = label.getContext('2d')!;
         context.fillStyle = '#112c43cc'; context.fillRect(0, 0, 256, 48);
@@ -706,21 +748,42 @@ export class WorldViewer {
       }
       group.userData.target = target; group.userData.gesture = player.gesture;
       group.userData.gestureUntil = player.gestureUntil;
+      group.userData.gestureStarted = player.gestureStarted;
+      group.userData.yaw = player.yaw;
     }
   }
 
   private animatePeers(dt: number, time: number) {
     for (const group of this.peers.values()) {
+      const speed = group.position.distanceTo(group.userData.target);
       group.position.lerp(group.userData.target, 1 - Math.exp(-12 * dt));
-      const sprite = group.children[0] as THREE.Sprite;
       const gesture = group.userData.gestureUntil > Date.now() ? group.userData.gesture : null;
+      const actor = group.children[0]?.userData.avatarActor as AvatarActor | undefined;
+      if (actor) {
+        actor.object.rotation.y = (group.userData.yaw ?? 0) + Math.PI;
+        void actor.play(gesture ?? (speed > 2 ? 'walk' : 'idle'),{loop:!gesture,started:gesture ? group.userData.gestureStarted : undefined});
+        if (this.avatarAnimationsEnabled) actor.update(dt);
+        continue;
+      }
+      const sprite = group.children[0] as THREE.Sprite;
+      if (!(sprite instanceof THREE.Sprite)) continue;
       sprite.position.y = sprite.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(time / 110) * 12 : 0);
       sprite.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
       sprite.scale.y = sprite.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
     }
-    const self = this.selfRoot.children[0] as THREE.Sprite | undefined;
-    if (self) {
-      const gesture = this.selfGesture.until > Date.now() ? this.selfGesture.name : null;
+    const self = this.selfRoot.children[0];
+    const gesture = this.selfGesture.until > Date.now() ? this.selfGesture.name : null;
+    const actor = self?.userData.avatarActor as AvatarActor | undefined;
+    if (actor) {
+      const moving = this.previousSelfPosition.distanceToSquared(this.camera.position) > .05;
+      actor.object.rotation.y = this.yaw + Math.PI;
+      void actor.play(gesture ?? (moving ? 'walk' : 'idle'),{loop:!gesture,started:gesture?this.selfGesture.started:undefined});
+      if (this.avatarAnimationsEnabled) actor.update(dt);
+      this.host.dataset.selfAvatarClip = actor.clipId;
+      this.host.dataset.avatarError = actor.error;
+    }
+    this.previousSelfPosition.copy(this.camera.position);
+    if (self instanceof THREE.Sprite) {
       self.position.y = self.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(time / 110) * 12 : 0);
       self.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
       self.scale.y = self.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
@@ -786,6 +849,7 @@ export class WorldViewer {
   dispose() {
     cancelAnimationFrame(this.frameId);
     this.abort.abort();
+    this.selfAvatarRequest++; this.avatarAssets.dispose();
     this.observer.disconnect();
     this.audio.clear();
     this.geometryCache.forEach(value => value.dispose());
@@ -801,7 +865,10 @@ export class WorldViewer {
     });
     runtimeMaterials.forEach(material => material.dispose());
     this.setPeers([], null);
-    for (const child of this.selfRoot.children) if (child instanceof THREE.Sprite) child.material.dispose();
+    for (const child of [...this.selfRoot.children]) {
+      (child.userData.avatarActor as AvatarActor | undefined)?.dispose();
+      if (child instanceof THREE.Sprite) child.material.dispose();
+    }
     this.selfRoot.clear();
     this.renderer.dispose();
     this.renderer.domElement.remove();

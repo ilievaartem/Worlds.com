@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import type { ChatMessage, PlayerState, ViewStats } from './types';
+import type { AvatarOutfit, ChatMessage, PlayerState, ViewStats } from './types';
 
 export type ConnectedPlayer = PlayerState & { away?: boolean; typing?: boolean };
 export type RoomChatMessage = ChatMessage & { roomId: number; kind?: 'say' | 'action'; recipientName?: string };
@@ -9,7 +9,7 @@ export interface RoomDirectory {
   worlds: { id: string; name: string; roomCount: number; online: number }[];
 }
 
-export function useRoomConnection(roomId: number | null, name: string, avatarId: string, stats: ViewStats) {
+export function useRoomConnection(roomId: number | null, name: string, avatarId: string, stats: ViewStats, outfit: AvatarOutfit = {}) {
   const [status, setStatus] = useState('Підключення…');
   const [players, setPlayers] = useState<ConnectedPlayer[]>([]);
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
@@ -17,13 +17,13 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
   const [directory, setDirectory] = useState<RoomDirectory | null>(null);
   const [error, setError] = useState('');
   const socket = useRef<WebSocket | null>(null);
-  const latest = useRef({ roomId, name, avatarId, stats });
+  const latest = useRef({ roomId, name, avatarId, stats, outfit });
   const joinedRoom = useRef<number | null>(null);
   const displayedRoom = useRef<number | null>(null);
   const joinRequest = useRef(0);
   const lastTyping = useRef(0);
   const typingActive = useRef(false);
-  latest.current = { roomId, name, avatarId, stats };
+  latest.current = { roomId, name, avatarId, stats, outfit };
   const enabled = roomId !== null;
 
   function join(client: WebSocket) {
@@ -34,7 +34,7 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
       typingActive.current = false;
       setStatus('Підключення…');
     }
-    client.send(JSON.stringify({ type: 'join', roomId: value.roomId, name: value.name, avatarId: value.avatarId, requestId: ++joinRequest.current }));
+    client.send(JSON.stringify({ type: 'join', roomId: value.roomId, name: value.name, avatarId: value.avatarId, outfit:value.outfit, requestId: ++joinRequest.current }));
   }
 
   useEffect(() => {
@@ -93,7 +93,7 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
     }
     const client = socket.current;
     if (client?.readyState === WebSocket.OPEN && roomId !== null) join(client);
-  }, [roomId, name, avatarId]);
+  }, [roomId, name, avatarId, JSON.stringify(outfit)]);
 
   useEffect(() => {
     if (socket.current?.readyState === WebSocket.OPEN && joinedRoom.current === latest.current.roomId &&
@@ -148,6 +148,6 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
     typingPlayers: players.filter(player => player.id !== selfId && player.typing).map(player => player.id),
     isAway: players.some(player => player.id === selfId && player.away),
     away: (away: boolean) => send({ type: 'away', away }),
-    emote: (gesture: string) => send({ type: 'emote', gesture }),
+    emote: (gesture: string | null, hold = false) => send({ type: 'emote', gesture, hold }),
   };
 }

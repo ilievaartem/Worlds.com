@@ -7,7 +7,7 @@ RUN cargo build --release --offline
 
 FROM python:3.12-slim-bookworm
 RUN apt-get update && apt-get install -y --no-install-recommends timidity freepats && rm -rf /var/lib/apt/lists/*
-RUN pip install --no-cache-dir Pillow==11.3.0
+RUN pip install --no-cache-dir Pillow==11.3.0 javaobj-py3==0.4.4
 COPY --from=codec /codec/target/release/na_game_tool /usr/local/bin/na_game_tool
 COPY --from=codec /codec/COPYING.GPL3 /opt/nihav/COPYING.GPL3
 COPY tools/timidity.cfg /etc/timidity/timidity.cfg

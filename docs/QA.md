@@ -1,6 +1,6 @@
 # QA inventory
 
-The first inventory and results below describe v0.1. Current v0.3 checks and
+The first inventory and results below describe v0.1. Current v0.5 checks and
 remaining limitations are recorded at the end of this file.
 
 Initial view: the full player frame, 3D scene, navigation, room name, local-only
@@ -170,3 +170,37 @@ services. Do not restart `web` while a test container shares its network namespa
 Limits remain: bitmap avatars rather than skeletons, a static geometry minimap,
 ephemeral guest chat, no historical accounts, editor/export, complete MOV, exact
 mirrors/physics/lighting, stereo panning or cross-room sound propagation.
+
+## v0.5 — 2026-12-02
+
+- The complete **54-test Playwright suite passed** in 8.6 minutes, including
+  all previous world/navigation, portal, media, chat, social, storage and API
+  checks plus original avatar, wardrobe and two-browser rig tests.
+- After separating wardrobe preview selection from the in-world motion menu,
+  the **four affected avatar/server tests passed again**. Previewing a gesture
+  no longer leaves the world selector with an option it cannot display.
+- All **21 Python checks passed**: the prior 17 importer regressions plus numeric
+  BOD/SEQ decoding, truncated/cyclic input rejection, all six complete source
+  rigs, all 56 source sequences and exported material references.
+- Strict TypeScript and the full production build passed. The final UI state
+  adjustment was typechecked and rebundled using the already copied public
+  assets. `npm audit --audit-level=high` reported **0 vulnerabilities**.
+- Browser checks render Tre, Simon, Paul, Jing, Julie and Roxanne, validate their
+  16-bone rigs and bounds, play every exported motion, observe real quaternion
+  changes and vertical poses, and verify that changing an outfit changes mesh
+  geometry. Saved wardrobe choices survive reload.
+- Two browser contexts validate peer rig construction, changing clothing,
+  timestamped gestures and removal on disconnect. The WebSocket regression
+  rejects unknown/foreign wardrobe IDs, extra fields, remote URLs and malformed
+  appearances without replacing the active session.
+- Visually reviewed `artifacts/avatar-tre.png`, `avatar-jing.png`,
+  `avatar-roxanne.png`, `avatar-mixed-wardrobe.png`,
+  `avatar-wardrobe-dialog.png` and `avatar-peer-wave.png`. BOD attachment pivots,
+  repeating/top-down UVs and the original right-leg material selectors were
+  corrected during these checks.
+
+Current avatar coverage is six source BODs and all 56 archived SEQ files.
+Remaining avatar gaps include other model formats/catalogue entries, arbitrary
+customization codes, facial expression timing and animated world mannequins.
+Horizontal animation root motion stays in-place under the navigation controller;
+vertical displacement and whole-body orientation are retained.

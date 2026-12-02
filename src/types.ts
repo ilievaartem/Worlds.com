@@ -92,6 +92,8 @@ export interface LegacyObject {
   coords?: number;
   room?: string;
   world?: string;
+  setsAvatar?: boolean;
+  avatarUrl?: string;
   defaultCoordinates?: boolean;
   destination?: string;
   action?: string;
@@ -109,6 +111,27 @@ export interface ModelBatch {
   opacity: number;
 }
 
+export type AvatarSlot = 'upper' | 'lower' | 'shoes' | 'head';
+export type AvatarOutfit = Partial<Record<AvatarSlot, string>>;
+export interface AvatarDefinition {
+  id: string; label: string; source: string; url?: string; aspect?: number;
+  kind?: 'skeletal'; modelUrl?: string; bodyType?: string; joints?: number;
+  animations?: Record<string, string>;
+}
+export interface AvatarModel {
+  schema: number; source: string;
+  nodes: { tag: number; joint?: string | null; parent: number | null; position: number[];
+    scale?: number[]; batches: ModelBatch[] }[];
+}
+export interface AvatarClip {
+  figure: string; root: string; duration: number;
+  tracks: { joint: string; times: number[]; values: number[]; size: number }[];
+  globals: { times: number[]; values: number[]; size: number }[];
+}
+export interface AvatarAnimation {
+  id: string; label: string; duration: number; url: string; source: string;
+}
+
 export interface ImportReport {
   worldFile: string;
   worldSha256: string;
@@ -121,6 +144,7 @@ export interface ImportReport {
   importedWorlds?: number;
   totalRooms?: number;
   audioConverted?: number;
+  avatarRestoration?: { models:number; animations:number; issues:{source:string;detail:string}[]; aliasRecovery:string };
   limitations: string[];
   issues: { kind: string; source: string; detail: string }[];
 }
@@ -135,7 +159,9 @@ export interface WorldData {
   graph: { root: number; objects: Record<string, LegacyObject>; versions: Record<string, number> };
   models: Record<string, { batches: ModelBatch[]; unsupportedCommands: string[] } | null>;
   report: ImportReport;
-  avatars?: { id: string; label: string; url: string; source: string; aspect?: number }[];
+  avatars?: AvatarDefinition[];
+  avatarAnimations?: AvatarAnimation[];
+  avatarSlots?: Record<AvatarSlot, number[]>;
 }
 
 export interface ViewStats {
@@ -151,6 +177,7 @@ export interface PlayerState {
   id: string; name: string; avatarId: string; roomId: number;
   position: [number, number, number]; yaw: number;
   gesture?: string | null; gestureUntil?: number;
+  outfit?: AvatarOutfit; gestureStarted?: number;
 }
 export interface ChatMessage {
   id: string; senderId: string; name: string; text: string; at: number; to?: string | null;

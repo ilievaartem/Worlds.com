@@ -81,3 +81,18 @@ Fix real archive animation/audio semantics and reset runtime-private state on
 room entry. Verify with original archive regressions, synthetic camera/action
 fixtures, API/WebSocket isolation checks and full browser journeys. Document
 remaining skeleton, editor, accounts and exact-rendering gaps explicitly.
+
+## Fifth milestone — 2026-12-02
+
+Restore original articulated avatars from the supplied v1890 archive. Keep the
+archive reader/converter, Three.js avatar runtime and appearance UI separate.
+Inspect BOD/RWG, SEQ, the animation registry and original WearAction material
+operations before implementing their supported layouts. Export bounded local
+JSON assets with provenance, preserve joint hierarchy, and report unavailable
+resources explicitly. Do not execute legacy binaries or fetch avatar resources
+from the original servers. Retain the six existing billboard choices.
+
+Add original model selection, independent joint animation, movement/gesture
+playback, persistent wardrobe settings, and validated appearance synchronization
+for self and peers. Cover numeric conversion, malformed inputs, original archive
+regressions, renderer behavior and two-client wardrobe changes in Docker.

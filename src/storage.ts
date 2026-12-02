@@ -11,7 +11,13 @@ export function saved<T>(key: string, fallback: T): T {
     }
     if (key === 'worlds-profile' && value && typeof value === 'object') {
       const v = value as Record<string, unknown>;
-      if (typeof v.name === 'string' && typeof v.avatarId === 'string') return { name: v.name.replace(/[\u0000-\u001f]/g, '').trim().slice(0, 24) || (fallback as { name: string }).name, avatarId: v.avatarId.slice(0, 100) } as T;
+      if (typeof v.name === 'string' && typeof v.avatarId === 'string') {
+        const outfit:Record<string,string> = {};
+        if (v.outfit && typeof v.outfit==='object' && !Array.isArray(v.outfit)) for (const [slot,id] of Object.entries(v.outfit)) {
+          if (['upper','lower','shoes','head'].includes(slot)&&typeof id==='string'&&/^3d-[a-z0-9_-]{1,60}$/.test(id)) outfit[slot]=id;
+        }
+        return { name:v.name.replace(/[\u0000-\u001f]/g,'').trim().slice(0,24)||(fallback as {name:string}).name, avatarId:v.avatarId.slice(0,100),outfit } as T;
+      }
     }
     return fallback;
   } catch { return fallback; }
