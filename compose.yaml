@@ -23,8 +23,10 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.importer
+    entrypoint: ["python", "tools/run_import.py"]
     volumes:
       - .:/app
+      - import_cache:/cache
       - type: bind
         source: "${WORLDS_ARCHIVE:-D:/Утиліти/Завантаження/jett_aio_v1890_20251016.zip}"
         target: /input/client.zip
@@ -44,3 +46,5 @@ services:
     command: ["npm", "run", "test:e2e"]
 volumes:
   node_modules:
+  import_cache:
+    name: worlds-import-cache

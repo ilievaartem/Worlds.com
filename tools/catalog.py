@@ -3,7 +3,7 @@ import copy
 import posixpath
 from urllib.parse import unquote
 
-REFERENCE_FIELDS = set('spawn axis lightPosition environment background material embeddedTexture bumpCalc sharer coords extentPoint startPoint extentScale startScale extentSpin startSpin start end farPortal target state valuePoint embeddedMovie rooms'.split())
+REFERENCE_FIELDS = set('spawn axis lightPosition environment background material embeddedTexture bumpCalc sharer coords extentPoint startPoint extentScale startScale extentSpin startSpin start end farPortal target state valuePoint embeddedMovie rooms movieRef open close wait portal bottom top velocityPoint'.split())
 REFERENCE_LISTS = set('children handlers actions attributes connections images'.split())
 
 
@@ -23,7 +23,10 @@ def resolve_world(reference, source, available):
     if value == '..' or value.startswith('../'):
         return None
     lookup = {name.lower(): name for name in available}
-    return lookup.get(value.lower())
+    result = lookup.get(value.lower())
+    if result is None and source.lower().startswith('extra/'):
+        result = lookup.get(('Extra/' + value).lower())
+    return result
 
 
 def namespace_graph(graph, offset):
@@ -32,6 +35,8 @@ def namespace_graph(graph, offset):
     ref = lambda value: value + offset if value in known else value
     for obj in result['objects'].values():
         obj['id'] += offset
+        if obj['type'] in ('VelocityBehavior', 'RollBehavior') and isinstance(obj.get('direction'), int):
+            obj['direction'] = ref(obj['direction'])
         for key in REFERENCE_FIELDS:
             if isinstance(obj.get(key), int) and not isinstance(obj[key], bool):
                 obj[key] = ref(obj[key])

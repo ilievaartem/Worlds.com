@@ -14,7 +14,11 @@ type Panel = 'help' | 'map' | 'report' | 'avatar' | 'portals' | 'bookmarks' | 'a
 export function App() {
   const [data, setData] = useState<WorldData | null>(null);
   const [error, setError] = useState('');
-  const [roomId, setRoomId] = useState<number | null>(null);
+  const [roomId, setActiveRoomId] = useState<number | null>(null);
+  const [requestedRoomId, setRoomId] = useState<number | null>(null);
+  const [worldLoading, setWorldLoading] = useState(false);
+  const [worldLoadError, setWorldLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
   const [query, setQuery] = useState('');
   const [stats, setStats] = useState(initialStats);
   const [panel, setPanel] = useState<Panel>(null);
@@ -135,8 +139,20 @@ export function App() {
   }, [data]);
 
   useEffect(() => {
+    if (requestedRoomId === null || !data || !viewer.current) return;
+    let cancelled = false;
+    const instance = viewer.current;
+    setWorldLoading(true); setWorldLoadError('');
+    void instance.visitRoom(requestedRoomId).then(opened => {
+      if (!cancelled && opened) { setActiveRoomId(requestedRoomId); setWorldLoading(false); }
+    }).catch(reason => {
+      if (!cancelled) { setWorldLoadError(String(reason.message ?? reason)); setWorldLoading(false); }
+    });
+    return () => { cancelled = true; };
+  }, [requestedRoomId, data, loadAttempt]);
+
+  useEffect(() => {
     if (roomId === null) return;
-    if (viewer.current?.currentRoomId !== roomId) viewer.current?.setRoom(roomId);
     if (pendingPose.current && viewer.current) { const pose = pendingPose.current; viewer.current.setPose(pose.position, pose.yaw, pose.pitch); pendingPose.current = null; }
     setPortalOptions(viewer.current?.getPortals() ?? []);
     setActionOptions(viewer.current?.getActions() ?? []);
@@ -225,7 +241,7 @@ export function App() {
 
   function home() {
     const reception = data?.rooms.find(r => r.name === 'Reception');
-    if (reception && reception.id !== roomId) setRoomId(reception.id);
+    if (reception) setRoomId(reception.id);
     else viewer.current?.resetCamera();
   }
 
@@ -258,7 +274,7 @@ export function App() {
   return <main className="player-shell" ref={shell}>
     <header className="titlebar">
       <div className="app-title"><span className="app-icon" aria-hidden="true">W</span><span>WorldsPlayer <span className="title-secondary">/ Browser Restoration</span></span></div>
-      <span className="version-tag">LOCAL · v0.5</span>
+      <span className="version-tag">LOCAL · v0.6</span>
     </header>
 
     <nav className="menubar" aria-label="Головне меню">
@@ -361,7 +377,8 @@ export function App() {
     </div>
 
     <audio data-testid="world-music" ref={music} src={track || undefined} loop preload="none" onPlay={() => setMusicPlaying(true)} onPause={() => setMusicPlaying(false)} onError={() => log('Не вдалося відтворити вибраний запис.')} />
-    <footer className="statusbar"><span className="status-ready">{data && !renderError ? 'Локальний світ відкрито' : 'Завантаження…'}</span>
+    {worldLoadError && <div role="alert" data-testid="world-load-error">{worldLoadError} <button data-testid="world-load-retry" onClick={() => setLoadAttempt(n => n + 1)}>Повторити завантаження</button></div>}
+    <footer className="statusbar"><span className="status-ready" role="status" data-testid="world-loading">{worldLoading ? 'Завантаження світу…' : data && !renderError ? 'Локальний світ відкрито' : 'Завантаження…'}</span>
       <output data-testid="coordinates" aria-label="Координати">X {stats.position[0]} · Y {stats.position[1]} · Z {stats.position[2]}</output>
       <span className="render-stats" data-testid="render-stats">{stats.triangles.toLocaleString('uk-UA')} трикутників · {stats.fps} FPS</span>
     </footer>
@@ -371,11 +388,11 @@ export function App() {
       <div className="dialog-body">
         {panel === 'people' && <><p data-testid="directory-total">У мережі: {online.directory?.online ?? 0}. Гостьові сеанси локального сервера.</p><label>Знайти кімнату або світ<input data-testid="people-search" type="search" value={peopleQuery} onChange={e=>setPeopleQuery(e.target.value)}/></label><div className="directory-list">{online.directory?.rooms.filter(r=>`${r.name} ${r.worldName}`.toLowerCase().includes(peopleQuery.toLowerCase())).sort((a,b)=>b.online-a.online||a.worldName.localeCompare(b.worldName)||a.name.localeCompare(b.name)).map(r=><button data-testid={`directory-room-${r.id}`} key={r.id} onClick={()=>{setRoomId(r.id);setQuery('');closePanel();}}><strong>{r.name}</strong><span>{r.worldName} · {r.online} гравців<code className="directory-world-id">{r.worldId}</code></span></button>)}</div>{!online.directory&&<p>Зачекайте підключення до сервера.</p>}</>}
         {panel === 'worlds' && <>
-          <p>Готові до відвідування: {data?.worlds?.length ?? 1} світів, {data?.rooms.length ?? 0} кімнат. Каталог містить {data?.catalog?.length ?? 0} файлів архіву.</p>
+          <p>Імпортовано: {data?.worlds?.length ?? 1} світів, {data?.rooms.length ?? 0} кімнат. Каталог містить {data?.catalog?.length ?? 0} файлів архіву. Зауваження до ресурсів і відтворення наведені у звіті кожного світу.</p>
           <label className="catalog-search">Пошук світу<input data-testid="world-search" type="search" value={worldQuery} onChange={event => setWorldQuery(event.target.value)} placeholder="Назва або шлях у архіві…" /></label>
           <div className="world-catalog" data-testid="world-catalog">{data?.catalog?.filter(w => `${w.name} ${w.id}`.toLowerCase().includes(worldQuery.toLowerCase())).sort((a,b) => Number(b.status === 'ready') - Number(a.status === 'ready') || a.name.localeCompare(b.name)).map(w => <article key={w.id} className={`world-card world-${w.status}`}>
-            <div><strong>{w.name}</strong><code>{w.id}</code><span>{w.status === 'ready' ? `${w.roomCount} кімнат · готовий` : w.status === 'compatible' ? 'Формат прочитано; ресурси ще не імпортовані' : 'Потрібна додаткова підтримка формату'}</span></div>
-            {w.status === 'ready' ? <button data-testid={`world-open-${w.id}`} onClick={() => visitWorld(w.id)}>Увійти</button> : <details><summary data-testid={`world-details-${w.id}`}>Докладніше</summary><p>{w.error ?? 'Цей світ можна додати через повторний імпорт із параметром --include. Інструкція є в README.'}</p></details>}
+            <div><strong>{w.name}</strong><code>{w.id}</code><span>{w.status === 'ready' ? `${w.roomCount} кімнат · імпортовано${w.issueCount ? ` · зауважень: ${w.issueCount}` : ''}` : w.status === 'compatible' ? 'Формат прочитано; ресурси ще не імпортовані' : w.error?.includes('encrypted') ? 'Зашифровано: потрібен пароль extra.zip' : 'Потрібна додаткова підтримка формату'}</span></div>
+            {w.status === 'ready' ? <button data-testid={`world-open-${w.id}`} onClick={() => visitWorld(w.id)}>Увійти</button> : <details><summary data-testid={`world-details-${w.id}`}>Докладніше</summary><p>{w.error ?? 'Деталі наведені у звіті імпорту.'}</p></details>}
           </article>)}</div>
           {!!data?.catalog && !data.catalog.some(w => `${w.name} ${w.id}`.toLowerCase().includes(worldQuery.toLowerCase())) && <p>Світи не знайдено.</p>}
         </>}

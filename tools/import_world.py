@@ -3,6 +3,7 @@ import argparse
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
 import posixpath
 import re
@@ -15,11 +16,30 @@ from PIL import Image, ImageDraw
 
 from persister import Persister
 from rwx import convert_rwx
+from rwg import convert_rwg
 from lzh2 import sequential_lzh2
 from catalog import resolve_world, namespace_graph
 
 ROOT = "worldplayer.exe/"
 MAX_ASSET_BYTES = 32 * 1024 * 1024
+
+
+def normalize_transform(obj):
+    matrix = obj.get('matrix')
+    if matrix is None:
+        return True
+    for index in (3, 7, 11):
+        matrix[index] = 0
+    matrix[15] = 1
+    if all(math.isfinite(value) for value in matrix + obj.get('scale', [])):
+        return True
+    # A few original files contain genuinely corrupt native transforms. Hide
+    # that object, retain its identity and report it; never invent its position.
+    obj['invalidTransform'] = True
+    obj['flags'] = 0
+    obj['matrix'] = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    obj['scale'] = [1, 1, 1]
+    return False
 
 
 class Importer:
@@ -32,6 +52,7 @@ class Importer:
         self.output = output
         self.texture_cache, self.model_cache = {}, {}
         self.audio_cache = {}
+        self.decoded_textures = {}
         self.world_textures = set()
         self.issues = []
         (output / "textures").mkdir(parents=True, exist_ok=True)
@@ -69,7 +90,7 @@ class Importer:
         name = name.replace("\\", "/")
         while name.lower().startswith("rel:"):
             name = name[4:]
-        if name.startswith("home:"):
+        if name.lower().startswith("home:"):
             path = ROOT + name[5:].lstrip('/')
         elif re.match(r"^[A-Za-z][\w+.-]*:", name):
             return None
@@ -103,7 +124,9 @@ class Importer:
                 raise ValueError('Unsupported local audio format')
             digest = hashlib.sha256(data).hexdigest()[:20]
             target = self.output / 'audio' / (digest + ('.wav' if extension in ('.mid', '.midi') else extension))
-            if extension in ('.mid', '.midi'):
+            if target.exists() and target.stat().st_size:
+                pass
+            elif extension in ('.mid', '.midi'):
                 with tempfile.TemporaryDirectory() as directory:
                     source = Path(directory) / 'source.mid'
                     source.write_bytes(data)
@@ -149,11 +172,13 @@ class Importer:
         if path is None:
             self.issue("missing-texture", name, base)
             return None
-        digest = hashlib.sha256((path.lower() + name).encode()).hexdigest()[:20]
-        filename = f"textures/{digest}.png"
         try:
             data = self.read(path)
-            if data[:4] in (b"LzH2", b"LzH3", b"KAMv"):
+            digest = hashlib.sha256(data + json.dumps(options, sort_keys=True).encode()).hexdigest()[:20]
+            filename = f"textures/{digest}.png"
+            if (self.output / filename).exists():
+                pass
+            elif data[:4] in (b"LzH2", b"LzH3", b"KAMv"):
                 with tempfile.TemporaryDirectory() as directory:
                     src = Path(directory) / "input.cmp"
                     dest = Path(directory) / "frame%03d.bmp"
@@ -201,10 +226,14 @@ class Importer:
             return None
         try:
             data = self.read(path)
-            text = data.decode("cp1252")
-            if "clumpbegin" not in text.lower():
-                raise ValueError("Only text RWX/RWG models are supported")
-            value = convert_rwx(text, lambda n: self.texture(n, posixpath.dirname(path)))
+            resolver = lambda n: self.texture(n, posixpath.dirname(path))
+            if data[:4] == b'ZZZ[':
+                value = convert_rwg(data, resolver)
+            else:
+                text = data.decode("cp1252")
+                if "clumpbegin" not in text.lower():
+                    raise ValueError("Unrecognized model format")
+                value = convert_rwx(text, resolver)
             if value["unsupportedCommands"]:
                 self.issue("model-commands", path, value["unsupportedCommands"])
             self.model_cache[key] = value
@@ -223,9 +252,15 @@ class Importer:
         models = {}
         issue_start = len(self.issues)
         for obj in objects.values():
-            if obj["type"] == "Material" and obj.get("texture"):
-                obj["textureUrl"] = self.texture(obj["texture"], base)
-            if obj["type"] in ("Shape", "PosableShape") and obj.get("url"):
+            if obj["type"] in ("Material", "ScapePicTexture"):
+                texture = obj.get('texture')
+                embedded = objects.get(obj.get('embeddedTexture'), {})
+                texture = texture or embedded.get('texture')
+                movie = objects.get(embedded.get('movieRef') or obj.get('movieRef'), {})
+                texture = texture or movie.get('movie')
+                if texture:
+                    obj["textureUrl"] = self.texture(texture, base)
+            if obj["type"] in ("Shape", "PosableShape", "SubclumpShape", "VehicleShape") and obj.get("url"):
                 if obj["url"] not in models:
                     models[obj["url"]] = self.model(obj["url"], base)
             if obj["type"] in ("AnimateAction", "AnimatingDoor"):
@@ -241,13 +276,11 @@ class Importer:
                         obj[key + 'Url'] = self.audio(obj[key], base)
             if obj['type'] == 'WebPageWall':
                 self.issue('web-page', world, 'Embedded web content is not executed; only the original link is offered')
-            if "matrix" in obj:
-                # RenderWare stores 3x4 affine data in padded 4x4 records.
-                # The fourth element in each row is unused native memory.
-                for idx in (3, 7, 11):
-                    obj["matrix"][idx] = 0
-                obj["matrix"][15] = 1
-        rooms = [o for o in objects.values() if o["type"] in ("Room", "WrStaircase", "WrRamp")]
+            if obj['type'] in ('VideoWall', 'VideoTexture', 'Mirror'):
+                self.issue('native-effect', world, f'{obj["type"]}: static surface is preserved; native video/reflection is not reproduced')
+            if not normalize_transform(obj):
+                self.issue('damaged-transform', world, f'Object {obj["id"]} ({obj["type"]}) has a non-finite transform and is hidden')
+        rooms = [o for o in objects.values() if o["type"] in ("Room", "WrStaircase", "WrRamp", "Stair")]
         world_obj = objects[graph["root"]]
         avatars = []
         for avatar_id, label, asset in ([
@@ -295,10 +328,11 @@ class Importer:
             "texturesConverted": len(self.world_textures),
             "modelsConverted": sum(v is not None for v in models.values()),
             "modelCount": len(models),
+            "emptyModels": sum(v is not None and not any(b['positions'] for b in v['batches']) for v in models.values()),
             "limitations": ["Independent local room server; no original servers are contacted",
                             "Only a documented subset of original actions is interpreted",
                             "MOV textures display their first frame; AnimateAction frame lists are exported",
-                            "Binary static RWG and some texture variants remain unsupported"],
+                            "RWG texture bindings and native video remain incomplete; see per-world issues"],
             "issues": self.issues[issue_start:],
         }
         tracks = []
@@ -314,7 +348,7 @@ class Importer:
         report['issues'] = self.issues[issue_start:]
         return manifest
 
-    def run(self, world, additional=(), all_worlds=False):
+    def run_core(self, world, additional=(), all_worlds=False):
         paths = sorted(n[len(ROOT):] for n in self.zip.namelist() if n.startswith(ROOT) and n.lower().endswith('.world'))
         world = resolve_world('home:' + world, world, paths)
         if not world:
@@ -405,4 +439,5 @@ if __name__ == "__main__":
                 report.update(avatarRestoration=manifest['report']['avatarRestoration'], limitations=manifest['report']['limitations'])
                 report_path.write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding='utf-8')
         else:
-            importer.run(args.world, args.include, args.all_worlds)
+            from import_catalog import import_catalog
+            import_catalog(importer, args.world)

@@ -31,6 +31,38 @@ async function fixture(page: Page, options: { wall?: boolean; door?: boolean; po
   await expect(page.getByTestId('world-canvas')).toBeVisible();
 }
 
+test('a missing paired portal never resolves to an unnamed background object', async ({page}) => {
+  await fixture(page, { portal: true });
+  const room = await page.evaluate(() => {
+    const viewer = (window as any).viewer;
+    viewer.data.graph.objects[20].farPortal = 99999;
+    viewer.data.graph.objects[40].background = 60;
+    viewer.data.graph.objects[60] = { id: 60, type: 'RoomEnvironment', children: [] };
+    viewer.views.delete(40);
+    viewer.goPortal(20);
+    return viewer.currentRoomId;
+  });
+  expect(room).toBe(1);
+});
+
+test('a live portal shows its destination background instead of the opaque return surface', async ({page}) => {
+  await fixture(page, { portal: true });
+  await page.evaluate(() => (window as any).viewer.setPose([0, -300, 120], 0, 0));
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-portal-views', /[1-9]/);
+  const maximum = await page.evaluate(() => {
+    const viewer = (window as any).viewer;
+    const target = viewer.portalTargets.get('20');
+    const pixel = new Uint8Array(4);
+    let maximum = 0;
+    for (const x of [.3, .5, .7]) for (const y of [.3, .5, .7]) {
+      viewer.renderer.readRenderTargetPixels(target, Math.floor(target.width * x), Math.floor(target.height * y), 1, 1, pixel);
+      maximum = Math.max(maximum, pixel[0], pixel[1], pixel[2]);
+    }
+    return maximum;
+  });
+  expect(maximum).toBeLessThan(30);
+});
+
 test('third person shows the selected original billboard without moving the logical player', async ({page}) => {
   await fixture(page);
   const before = await page.evaluate(() => (window as any).viewer.getPose());

@@ -5,8 +5,15 @@ import { LegacyRuntime } from '../src/LegacyRuntime';
 import type { WorldData } from '../src/types';
 
 const world = JSON.parse(readFileSync('public/imported/world.json', 'utf8')) as WorldData;
+// Runtime fixtures explicitly load the original Worlds Chat packet. Browser
+// startup now carries only Ground Zero and fetches other worlds on demand.
+for (const definition of world.worlds ?? []) if (definition.id === 'WorldsChat/hub22.world' && definition.assetUrl) {
+  const packet = JSON.parse(readFileSync('public' + definition.assetUrl, 'utf8')) as WorldData;
+  Object.assign(world.graph.objects, packet.graph.objects);
+}
 function roomNodes(name: string) {
-  const room = world.graph.objects[world.rooms.find(r => r.name === name)!.id];
+  const source = name === 'hub_center' ? 'WorldsChat/hub22.world' : 'GroundZero/groundzero.world';
+  const room = world.graph.objects[world.rooms.find(r => r.name === name && r.worldId === source)!.id];
   const root = new THREE.Group(); root.rotation.x = -Math.PI / 2;
   const nodes = new Map<number, THREE.Object3D>();
   const build = (id: number, parent: THREE.Object3D) => {

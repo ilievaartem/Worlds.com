@@ -7,6 +7,9 @@ export class RoomService {
     this.rooms = world.rooms;
     this.worlds = world.worlds ?? [{ id: 'GroundZero/groundzero.world', name: world.name, rooms: world.rooms.map(r => r.id) }];
     this.catalog = world.catalog ?? [];
+    const names = new Map(this.worlds.map(w => [w.id, w.name]));
+    this.roomDirectory = this.rooms.map(room => ({ id: room.id, name: room.name, worldId: room.worldId,
+      worldName: names.get(room.worldId) ?? this.worlds[0]?.name ?? '' }));
     this.avatars = new Set((world.avatars ?? [{ id: 'penguin' }]).map(a => a.id));
     this.avatarDefinitions = new Map((world.avatars ?? []).map(a => [a.id,a]));
     this.avatarAnimations = new Map((world.avatarAnimations ?? []).map(a => [a.id,a]));
@@ -41,8 +44,7 @@ export class RoomService {
     const counts = new Map();
     for (const session of this.store.sessions.values()) counts.set(session.roomId, (counts.get(session.roomId) ?? 0) + 1);
     return { online: this.store.sessions.size,
-      rooms: this.rooms.map(room => ({ id: room.id, name: room.name, worldId: room.worldId,
-        worldName: this.worlds.find(world => world.id === room.worldId)?.name ?? this.worlds[0]?.name ?? '', online: counts.get(room.id) ?? 0 })),
+      rooms: this.roomDirectory.map(room => ({ ...room, online: counts.get(room.id) ?? 0 })),
       worlds: this.worldSummary() };
   }
   directoryChanged() {

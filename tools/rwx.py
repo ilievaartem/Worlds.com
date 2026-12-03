@@ -51,6 +51,30 @@ def convert_rwx(text, texture_resolver):
             matrix = multiply(matrix, values)
         elif op == "identity":
             matrix = IDENTITY[:]
+        elif op in ('translate', 'scale', 'rotate'):
+            values = list(map(float, args))
+            if not all(math.isfinite(value) for value in values):
+                raise ValueError(f'Invalid {op} at line {line_no}')
+            operation = IDENTITY[:]
+            if op == 'translate' and len(values) == 3:
+                operation[12:15] = values
+            elif op == 'scale' and len(values) in (1, 3):
+                x, y, z = values * 3 if len(values) == 1 else values
+                operation[0], operation[5], operation[10] = x, y, z
+            elif op == 'rotate' and len(values) == 4:
+                x, y, z, degrees = values
+                length = math.sqrt(x*x + y*y + z*z)
+                if length == 0:
+                    raise ValueError(f'Zero RWX rotation axis at line {line_no}')
+                x, y, z = x / length, y / length, z / length
+                c, s = math.cos(math.radians(degrees)), math.sin(math.radians(degrees))
+                t = 1 - c
+                operation = [t*x*x+c, t*x*y+s*z, t*x*z-s*y, 0,
+                             t*x*y-s*z, t*y*y+c, t*y*z+s*x, 0,
+                             t*x*z+s*y, t*y*z-s*x, t*z*z+c, 0, 0, 0, 0, 1]
+            else:
+                raise ValueError(f'Invalid {op} parameters at line {line_no}')
+            matrix = multiply(matrix, operation)
         elif op in ("vertex", "vertexext"):
             xyz = transform(matrix, list(map(float, args[:3])))
             uv = [0, 0]

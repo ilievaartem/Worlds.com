@@ -5,3 +5,4 @@ artifacts
 test-results
 playwright-report
 .git
+public/imported

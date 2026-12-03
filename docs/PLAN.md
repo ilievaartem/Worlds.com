@@ -96,3 +96,22 @@ Add original model selection, independent joint animation, movement/gesture
 playback, persistent wardrobe settings, and validated appearance synchronization
 for self and peers. Cover numeric conversion, malformed inputs, original archive
 regressions, renderer behavior and two-client wardrobe changes in Docker.
+
+## Sixth milestone — 2026-12-03
+
+Audit every archived world, distinguish navigable worlds from object templates,
+and implement missing persisted layouts from static format evidence. Add binary
+RenderWare geometry and the text commands actually used by the remaining scenes.
+Report asset coverage separately from parsing and visual verification.
+
+Export per-world payloads plus a compact catalogue so importing the whole archive
+does not force every visitor to download all geometry. Preserve existing primary
+IDs/bookmarks and multiplayer room isolation. Load world packets before navigation,
+portals and teleports; bound scene caches and ignore stale navigation requests.
+Keep original resources local, never execute embedded scripts or native binaries,
+and record unavailable resources instead of labelling incomplete worlds perfect.
+
+Import the complete compatible catalogue, validate references/resources, exercise
+all new world defaults automatically and visually inspect representative scenes
+and contact sheets. Extend format, loader, API and browser regression coverage;
+document precise counts and any remaining unsupported behavior.

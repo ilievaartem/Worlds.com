@@ -78,19 +78,19 @@ test('two browsers see real peer rigs, wardrobe replacements, synchronized gestu
   try{
     for(let i=0;i<contexts.length;i++){
       await contexts[i].route('**/__peer-stage',route=>route.fulfill({contentType:'text/html',body:`<!doctype html><body style="margin:0"><div id="stage" style="width:900px;height:650px"></div><script type="module">
-        import {WorldViewer} from '/src/WorldViewer.ts';window.viewer=new WorldViewer(document.getElementById('stage'),${JSON.stringify(data)},{stats:()=>{},portal:()=>{},status:()=>{}});viewer.setRoom(${id});
+        import {WorldViewer} from '/src/WorldViewer.ts';window.statuses=[];window.viewer=new WorldViewer(document.getElementById('stage'),${JSON.stringify(data)},{stats:()=>{},portal:()=>{},status:value=>statuses.push(value)});viewer.setRoom(${id});
         window.events=[];window.socket=new WebSocket(location.origin.replace(/^http/,'ws')+'/ws');window.send=v=>socket.send(JSON.stringify(v));
         socket.onopen=()=>send({type:'join',roomId:${id},name:'Peer ${i}',avatarId:'3d-tre',outfit:{upper:'3d-paul'}});
         socket.onmessage=event=>{const message=JSON.parse(event.data);events.push(message);if(message.type==='joined'){window.self=message.self;send({type:'pose',roomId:${id},position:[0,${i*400},120],yaw:${i*Math.PI}});}if(message.type==='presence')viewer.setPeers(message.players,window.self?.id??null);};
       </script>`}));
     }
     const a=await contexts[0].newPage(),b=await contexts[1].newPage();await a.goto('/__peer-stage');await b.goto('/__peer-stage');
-    const peer=()=>a.evaluate(()=>{const w=window as any;const group=[...w.viewer.peers.values()][0] as any;const actor=group?.children[0]?.userData.avatarActor;return actor?{bones:actor.skeleton.bones.length,upper:actor.outfit.upper,clip:actor.clipId}:null;});
+    const peer=()=>a.evaluate(()=>{const w=window as any;const group=[...w.viewer.peers.values()].find((g:any)=>g.userData.name==='Peer 1') as any;const actor=group?.children[0]?.userData.avatarActor;return actor?{bones:actor.skeleton.bones.length,upper:actor.outfit.upper,clip:actor.clipId}:{room:w.viewer.currentRoomId,peers:w.viewer.peers.size,statuses:w.statuses,events:w.events.slice(-3).map((e:any)=>({type:e.type,error:e.error,players:e.players?.length}))};});
     await expect.poll(peer).toEqual(expect.objectContaining({bones:16,upper:'3d-paul'}));
     await b.evaluate((roomId)=>(window as any).send({type:'join',roomId,name:'Peer 1',avatarId:'3d-tre',outfit:{upper:'3d-simon'}}),id);
     await expect.poll(peer).toEqual(expect.objectContaining({bones:16,upper:'3d-simon'}));
     await b.evaluate(()=>(window as any).send({type:'emote',gesture:'common_a_wave'}));await expect.poll(peer).toEqual(expect.objectContaining({clip:'common_a_wave'}));
     await a.screenshot({path:'artifacts/avatar-peer-wave.png'});
-    await b.close();await expect.poll(()=>a.evaluate(()=>(window as any).viewer.peers.size)).toBe(0);
+    await b.close();await expect.poll(()=>a.evaluate(()=>[...(window as any).viewer.peers.values()].some((group:any)=>group.userData.name==='Peer 1'))).toBe(false);
   }finally{await Promise.all(contexts.map(c=>c.close()));}
 });

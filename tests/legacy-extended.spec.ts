@@ -12,6 +12,22 @@ function runtime(data: WorldData, textures: string[] = [], messages: string[] = 
   return new LegacyRuntime(data, { texture: (_, url) => textures.push(url), message: text => messages.push(text), teleport() {}, avatar() {}, external() {} });
 }
 
+test('parallel FIRST resumes its parent while remaining children continue with inherited ownership', () => {
+  const messages: string[] = [];
+  const data = fixture([
+    { id: 1, type: 'WObject', matrix, actions: [2] },
+    { id: 2, type: 'SequenceAction', loopCount: 1, actions: [3, 8] },
+    { id: 3, type: 'ParallelAction', waitState: 1, actions: [4, 5] },
+    { id: 4, type: 'PrintAction', action: 'quick' },
+    { id: 5, type: 'SequenceAction', loopCount: 1, actions: [6, 7] },
+    { id: 6, type: 'WaitAction', duration: .1 }, { id: 7, type: 'PrintAction', action: 'slow' },
+    { id: 8, type: 'PrintAction', action: 'parent' },
+  ]);
+  const runner = runtime(data, [], messages); runner.enter(new Map([[1, new THREE.Group()]])); runner.trigger([2]);
+  for (let i = 0; i < 10; i++) runner.tick(.03, new THREE.Vector3());
+  expect(messages).toEqual(['quick', 'parent', 'slow']); expect(runner.owner(7)).toBe(1);
+});
+
 test('nested startup animation inherits its owner, completes on the last frame and zero-loop sequences stay idle', () => {
   const frames: string[] = [], messages: string[] = [];
   const data = fixture([

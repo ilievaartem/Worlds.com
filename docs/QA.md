@@ -1,6 +1,6 @@
 # QA inventory
 
-The first inventory and results below describe v0.1. Current v0.5 checks and
+The first inventory and results below describe v0.1. Current v0.6 checks and
 remaining limitations are recorded at the end of this file.
 
 Initial view: the full player frame, 3D scene, navigation, room name, local-only
@@ -204,3 +204,42 @@ Remaining avatar gaps include other model formats/catalogue entries, arbitrary
 customization codes, facial expression timing and animated world mannequins.
 Horizontal animation root motion stays in-place under the navigation controller;
 vertical displacement and whole-body orientation are retained.
+
+## v0.6 — 2026-12-03
+
+- Imported 594 of the 598 main archive worlds: 4,903 rooms, 336,176 graph
+  objects, 2,568 model conversion results. The catalogue also includes the 21
+  encrypted extra.zip world entries. Four main files still require missing
+  CustomDrone, WorldData or CreateCharacter layouts.
+- All packets and 11,456 local asset references passed integrity checks:
+  no missing generated files, duplicate object namespaces or broken catalogue
+  room references. The production asset snapshot passed the same checks.
+- Python: 27 passing tests, including original archive regressions, binary RWG,
+  transforms, namespacing, nested archives and hiding corrupt native matrices.
+- Playwright coverage: 61 tests checked across the full suite and focused
+  reruns of corrected scenarios. Existing fixture assumptions were updated to
+  scope Worlds Center by world ID and to select the named peer when a real
+  visitor is also online. Lazy-load failure/retry, stale navigation, parallel
+  FIRST behavior and both portal regressions have dedicated checks.
+- TypeScript and the Vite production build passed. The production output with
+  the referenced resource snapshot is available in `dist/` (ignored by Git).
+- The normal Docker importer was rerun successfully from its persistent cache;
+  it published the full catalogue with stable counts and asset references.
+
+The automated browser audit renders each world's default room, waits for bounded
+portal preload waves and textures, then saves a screenshot. Animations are paused
+for this static comparison. `artifacts/world-audit/results.json` records results;
+`sheet-01.jpg` through `sheet-20.jpg` form the visual review set.
+
+Final browser result: 594/594 defaults opened and captured, zero failed visits,
+zero page errors and zero HTTP errors for generated imported resources. All 20
+initial contact sheets were inspected; representative sheets were checked again
+after the portal-surface correction and the final captures replaced them.
+
+Visual review distinguishes opening a scene from matching the original engine.
+Some worlds still show missing surfaces, fallback colours or incomplete geometry,
+particularly among MGM-BR/texas fragments and scenes with unavailable models.
+Video and exact mirrors remain static surfaces; MOV variants and RWG texture
+bindings are incomplete. Eight corrupt objects are deliberately hidden.
+Every one of the 4,903 rooms was parsed/indexed; this is not a screenshot review
+of every room or a side-by-side comparison against the native client.

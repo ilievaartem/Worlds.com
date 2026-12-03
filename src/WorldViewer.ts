@@ -4,6 +4,7 @@ import { AvatarAssets, AvatarActor, outfitKey } from './AvatarActor';
 import { portalFrame, portalTransform, crossesPortal } from './portalMath';
 import { LegacyRuntime } from './LegacyRuntime';
 import { LegacyAudio } from './LegacyAudio';
+import { WorldRepository } from './WorldRepository';
 
 const isPortal = (node?: LegacyObject) => !!node && ['Portal', 'TwoWayPortal', 'MontyDoor', 'AnimatingDoor'].includes(node.type);
 
@@ -77,6 +78,10 @@ export class WorldViewer {
   private peers = new Map<string, THREE.Group>();
   private extraMaterials: THREE.Material[] = [];
   private extraTextures: THREE.Texture[] = [];
+  private repository: WorldRepository;
+  private visitGeneration = 0;
+  private disposed = false;
+  private prefetching = new Set<number>();
 
   get currentRoomId() { return this.room?.id ?? null; }
 
@@ -117,17 +122,20 @@ export class WorldViewer {
         const world = data.worlds?.find(w => w.id === worldId);
         const room = data.rooms.find(r => (r.name === action.room || (!action.room && r.name === world?.defaultRoom)) && (!worldId || r.worldId === worldId));
         if (!room || (action.world && !action.worldId)) { callbacks.status(`Світ ще не імпортовано: ${action.world ?? action.room}`); return; }
-        this.setRoom(room.id);
-        if (!action.defaultCoordinates) {
-          const xyz = this.get(action.coords)?.xyz;
-          if (xyz) this.camera.position.set(xyz[0], xyz[2], -xyz[1]);
-          this.yaw = THREE.MathUtils.degToRad(action.angle ?? 0); this.orient();
-        }
-        callbacks.portal(room.name, room.id);
+        void this.visitRoom(room.id).then(opened => {
+          if (!opened) return;
+          if (!action.defaultCoordinates) {
+            const xyz = this.get(action.coords)?.xyz;
+            if (xyz) this.camera.position.set(xyz[0], xyz[2], -xyz[1]);
+            this.yaw = THREE.MathUtils.degToRad(action.angle ?? 0); this.orient();
+          }
+          callbacks.portal(room.name, room.id);
+        }).catch(error => callbacks.status(String(error.message ?? error)));
       },
       message: callbacks.status, avatar: source => callbacks.avatar?.(source), external: url => callbacks.external?.(url),
       sound: action => this.audio.play(action),
     });
+    this.repository = new WorldRepository(data, objects => this.runtime.registerObjects(objects));
     const options = { signal: this.abort.signal };
     canvas.addEventListener('keydown', (event) => {
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight'].includes(event.code)) {
@@ -248,7 +256,7 @@ export class WorldViewer {
 
   private build(id: number, ancestors: Set<number>, background: boolean, view: RoomScene): THREE.Object3D | null {
     const node = this.get(id);
-    if (!node || ancestors.has(id)) return null;
+    if (!node || node.invalidTransform || ancestors.has(id)) return null;
     const branch = new Set(ancestors).add(id);
     const group = new THREE.Group();
     group.userData.nodeId = id;
@@ -273,7 +281,7 @@ export class WorldViewer {
       }
       return mesh;
     };
-    if (['Rect', 'WebPageWall', 'WearWall'].includes(node.type) || isPortal(node)) {
+    if (['Rect', 'WebPageWall', 'WearWall', 'VideoWall', 'Mirror'].includes(node.type) || isPortal(node)) {
       const u = node.u ?? 1, v = node.v ?? 1, x = node.uOff ?? 0, y = node.vOff ?? 0;
       const geometry = this.geometry(`rect-${id}`, [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1],
         [x, y, x + u, y, x + u, y + v, x, y, x + u, y + v, x, y + v]);
@@ -298,7 +306,7 @@ export class WorldViewer {
       const positions = [0, 1, 2, 0, 2, 3].flatMap(i => points[i]);
       const u = node.xTile ?? 1, v = node.yTile ?? 1;
       addMesh(this.geometry(`patch-${id}`, positions, [0, 0, 0, v, u, v, 0, 0, u, v, u, 0]), this.material(this.get(node.material)));
-    } else if ((node.type === 'Shape' || node.type === 'PosableShape') && node.url) {
+    } else if (['Shape', 'PosableShape', 'SubclumpShape', 'VehicleShape'].includes(node.type) && node.url) {
       this.data.models[node.url]?.batches.forEach((batch, i) => {
         addMesh(this.geometry(`${node.url}-${i}`, batch.positions, batch.uvs), this.material(undefined, batch));
       });
@@ -312,7 +320,7 @@ export class WorldViewer {
 
   private createView(id: number): RoomScene {
     const cached = this.views.get(id);
-    if (cached) return cached;
+    if (cached) { this.views.delete(id); this.views.set(id, cached); return cached; }
     const room = this.get(id)!;
     const view: RoomScene = { scene: new THREE.Scene(), root: new THREE.Group(), background: new THREE.Scene(), backgroundRoot: new THREE.Group(), nodes: new Map(), meshes: [], portals: [], colliders: [] };
     view.root.rotation.x = view.backgroundRoot.rotation.x = -Math.PI / 2;
@@ -331,11 +339,27 @@ export class WorldViewer {
     return view;
   }
 
+  async visitRoom(id: number) {
+    const generation = ++this.visitGeneration;
+    this.stopMovement();
+    this.host.dataset.assetsReady = 'false';
+    await this.repository.loadRoom(id);
+    if (this.disposed || generation !== this.visitGeneration) return false;
+    if (this.currentRoomId !== id) this.setRoom(id);
+    this.host.dataset.assetsReady = String(this.pendingTextures === 0);
+    return true;
+  }
+
   setRoom(id: number, arrival?: THREE.Matrix4) {
     const room = this.get(id);
-    if (!room || !['Room', 'WrStaircase', 'WrRamp'].includes(room.type)) return;
+    if (!room || !['Room', 'WrStaircase', 'WrRamp', 'Stair'].includes(room.type)) return;
+    this.visitGeneration++;
+    for (const cached of this.views.values()) for (const portal of cached.portals) portal.material = portal.userData.fallback;
+    this.portalTargets.forEach(target => target.dispose()); this.portalTargets.clear();
+    this.portalMaterials.forEach(material => material.dispose()); this.portalMaterials.clear();
     this.audio.clear();
     this.room = room;
+    this.prefetching.clear();
     this.keys.clear();
     const view = this.createView(id);
     this.active = view; this.scene = view.scene; this.root = view.root;
@@ -368,6 +392,36 @@ export class WorldViewer {
     this.host.dataset.portalViews = '0';
     this.updateViewCamera();
     this.emitStats(0);
+    this.trimViews();
+  }
+
+  private trimViews() {
+    // Keep the active room and its directly visible destinations. Evict old
+    // room graphs and GPU buffers as the visitor explores a large archive.
+    const keep = new Set([this.room!.id, ...this.portals.map(p => this.destinationRoom(p.userData.node)?.id).filter((id): id is number => id !== undefined)]);
+    const retiredMaterials: THREE.Material[] = [];
+    for (const [id, view] of this.views) if (this.views.size > Math.max(12, keep.size) && !keep.has(id)) {
+      for (const root of [view.root, view.backgroundRoot]) root.traverse(object => retiredMaterials.push(...(object.userData.legacyMaterials ?? [])));
+      this.views.delete(id);
+    }
+    const geometry = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>(), maps = new Set<THREE.Texture>();
+    for (const view of this.views.values()) for (const root of [view.root, view.backgroundRoot]) root.traverse(object => {
+      if (!(object instanceof THREE.Mesh)) return;
+      geometry.add(object.geometry);
+      for (const mat of [object.material, object.userData.fallback, object.userData.actionMaterial].flat().filter(Boolean)) {
+        materials.add(mat);
+        if (mat.map) maps.add(mat.map);
+      }
+    });
+    for (const [key, value] of this.geometryCache) if (!geometry.has(value)) { value.dispose(); this.geometryCache.delete(key); }
+    for (const [key, value] of this.materialCache) if (!materials.has(value)) {
+      if (value.map instanceof THREE.CanvasTexture) value.map.dispose();
+      value.dispose(); this.materialCache.delete(key);
+    }
+    for (const material of retiredMaterials) if (!materials.has(material)) material.dispose();
+    this.extraMaterials = this.extraMaterials.filter(material => { if (materials.has(material)) return true; material.dispose(); return false; });
+    for (const [key, value] of this.textures) if (!maps.has(value) && !key.endsWith(':avatar')) { value.dispose(); this.textures.delete(key); }
+    this.host.dataset.cachedRooms = String(this.views.size);
   }
 
   resetCamera() {
@@ -497,21 +551,33 @@ export class WorldViewer {
   getActions() { return this.runtime.clickables(); }
   activateObject(id: number) { return this.runtime.click(id); }
   getPortals() { return this.portals.map(mesh => mesh.userData.node as LegacyObject)
-    .map(node => ({ id: node.id, name: node.name ?? '', room: node.farRoom ?? '', world: node.farWorldId ?? node.farWorld ?? '', available: !!this.destination(node) })); }
+    .map(node => ({ id: node.id, name: node.name ?? '', room: node.farRoom ?? '', world: node.farWorldId ?? node.farWorld ?? '', available: !!this.destinationRoom(node) })); }
   goPortal(id: number) { const mesh = this.portals.find(p => p.userData.node.id === id); if (mesh) this.travel(mesh, true); }
 
   private actionOwner(id: number) {
-    return Object.values(this.data.graph.objects).find(value => value.matrix && value.actions?.includes(id))?.id ?? -1;
+    return this.runtime.owner(id);
   }
 
-  private destination(node: LegacyObject) {
+  private destinationRoom(node: LegacyObject) {
     if (node.farWorld && !node.farWorldId) return null;
     const worldId = node.farWorld ? node.farWorldId : node.sourceWorldId;
     const room = this.data.rooms.find(r => r.name === node.farRoom && (!worldId || r.worldId === worldId));
+    return room ?? null;
+  }
+  private destination(node: LegacyObject) {
+    const room = this.destinationRoom(node);
     if (!room) return null;
+    if (!this.get(room.id)) {
+      if (this.prefetching.size < 8 && !this.prefetching.has(room.id)) {
+        this.prefetching.add(room.id);
+        void this.repository.loadRoom(room.id).catch(() => {});
+      }
+      return null;
+    }
     const view = this.createView(room.id);
     let far = node.farPortal ? view.nodes.get(node.farPortal) : undefined;
-    far ??= [...view.nodes.values()].find(v => this.get(v.userData.nodeId)?.name === node.farPortalName);
+    if (!far && node.farPortalName) far = [...view.nodes.values()].find(v =>
+      isPortal(this.get(v.userData.nodeId)) && this.get(v.userData.nodeId)?.name === node.farPortalName);
     if (!far && node.farSideIsPortal === false && node.farPosition) {
       far = new THREE.Group();
       const [x, y, z] = node.farPosition;
@@ -528,6 +594,16 @@ export class WorldViewer {
   }
 
   private travel(mesh: THREE.Mesh, centre = false) {
+    const target = this.destinationRoom(mesh.userData.node);
+    if (target && !this.get(target.id)) {
+      const source = this.currentRoomId, generation = ++this.visitGeneration;
+      this.stopMovement();
+      this.callbacks.status(`Завантаження світу: ${target.worldId}…`);
+      void this.repository.loadRoom(target.id).then(() => {
+        if (!this.disposed && source === this.currentRoomId && generation === this.visitGeneration) this.travel(mesh, centre);
+      }).catch(error => this.callbacks.status(String(error.message ?? error)));
+      return;
+    }
     const node = mesh.userData.node as LegacyObject, destination = this.destination(node);
     if (!destination) return;
     this.runtime.bump(node.id);
@@ -673,6 +749,10 @@ export class WorldViewer {
       cameraMatrix.decompose(virtualCamera.position, virtualCamera.quaternion, new THREE.Vector3());
       virtualCamera.updateMatrixWorld(true);
       const saved = destination.view.portals.map(portal => portal.material);
+      const farVisible = destination.far.visible;
+      // The paired surface lies exactly on the clipping plane. Drawing it
+      // again can obscure the destination and produce striped depth artifacts.
+      destination.far.visible = false;
       // Per-path targets prevent feedback. Two levels show the original
       // auxiliary view rooms without unbounded recursion around room cycles.
       destination.view.portals.forEach(portal => { portal.material = portal.userData.fallback; });
@@ -685,6 +765,7 @@ export class WorldViewer {
       this.renderer.clippingPlanes = [plane];
       this.renderer.render(destination.view.scene, virtualCamera);
       this.renderer.clippingPlanes = []; this.renderer.setRenderTarget(null);
+      destination.far.visible = farVisible;
       destination.view.portals.forEach((portal, i) => { portal.material = saved[i]; });
       mesh.material = this.portalMaterials.get(key)!;
       return true;
@@ -847,6 +928,9 @@ export class WorldViewer {
   };
 
   dispose() {
+    this.disposed = true;
+    this.visitGeneration++;
+    this.repository.dispose();
     cancelAnimationFrame(this.frameId);
     this.abort.abort();
     this.selfAvatarRequest++; this.avatarAssets.dispose();

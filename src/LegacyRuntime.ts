@@ -29,7 +29,11 @@ export class LegacyRuntime {
   actionCount = 0;
 
   constructor(private data: WorldData, private bindings: Bindings) {
-    for (const value of Object.values(data.graph.objects)) {
+    this.registerObjects();
+  }
+  owner(id: number) { return this.owners.get(id) ?? -1; }
+  registerObjects(values = Object.values(this.data.graph.objects)) {
+    for (const value of values) {
       if (value.matrix) for (const id of value.actions ?? []) this.owners.set(id, value.id);
     }
     // Sequence children and sensor-only actions may inherit an owner. Explicit
@@ -40,7 +44,7 @@ export class LegacyRuntime {
       if (!this.owners.has(id)) this.owners.set(id, owner);
       for (const child of this.get(id)?.actions ?? []) inherit(child, this.owners.get(id)!, seen);
     };
-    for (const value of Object.values(data.graph.objects)) if (value.matrix) {
+    for (const value of values) if (value.matrix) {
       for (const id of value.actions ?? []) inherit(id, value.id, new Set());
       for (const handler of value.handlers ?? []) for (const id of this.get(handler)?.actions ?? []) inherit(id, value.id, new Set());
     }
@@ -174,7 +178,18 @@ export class LegacyRuntime {
     if (!action) return;
     const seen = new Set(ancestors).add(id);
     const target = this.nodes.get(this.owners.get(id) ?? -1);
-    if (action.type === 'SequenceAction') {
+    if (action.type === 'ParallelAction') {
+      const completed: boolean[] = [];
+      for (const child of (action.actions ?? []).slice(0, Math.max(0, 256 - this.jobs.length))) {
+        const index = completed.push(false) - 1;
+        const runner = this.run(child, depth + 1, seen);
+        this.jobs.push({ id: child, owner: this.owners.get(child), runner: (function* () {
+          yield* runner; completed[index] = true;
+        })() });
+      }
+      if (action.waitState === 0) return;
+      while (completed.length && (action.waitState === 1 ? !completed.some(Boolean) : !completed.every(Boolean))) yield;
+    } else if (action.type === 'SequenceAction') {
       const loops = (action.infinite ?? ((action.loopCount ?? 1) < 0)) ? Infinity : Math.max(0, Math.min(Math.abs(action.loopCount ?? 1), 1000));
       for (let i = 0; i < loops; i++) {
         for (const child of action.actions ?? []) yield* this.run(child, depth + 1, seen);

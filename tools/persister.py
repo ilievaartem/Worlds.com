@@ -99,7 +99,171 @@ class Persister:
             out[key] = reader()
 
     def read(self, name, o):
-        if name == "SuperRoot":
+        if name == 'TradeAction':
+            self.ver(name, (0,))
+            self.read('DialogAction', o)
+            o['userItem'] = self.string(); o['userItems'] = self.i()
+            o['serverItem'] = self.string(); o['serverItems'] = self.i()
+        elif name == 'SwitchableBehavior':
+            v = self.ver(name, (0, 1))
+            if v:
+                self.read('SuperRoot', o)
+            o['enabled'] = self.b()
+        elif name == 'VelocityBehavior':
+            self.ver(name, (0,))
+            self.read('SwitchableBehavior', o)
+            self.fields(o, 'linearVel linearDamp', self.f)
+            o['direction'] = self.obj()
+            self.fields(o, 'angularVel angularDamp', self.f)
+            o['axis'] = self.obj()
+        elif name == 'RollBehavior':
+            self.ver(name, (0,))
+            self.read('VelocityBehavior', o)
+            self.fields(o, 'rollFactor bumpFraction', self.f)
+        elif name == 'SmoothDriver':
+            v = self.ver(name, (0, 1, 2, 3))
+            self.read('SwitchableBehavior', o)
+            if v < 3:
+                self.f(); o['FB_vel'] = self.f(); self.f(); o['LR_vel'] = self.f()
+            else:
+                self.fields(o, 'FB_vel LR_vel', self.f)
+            if v >= 1:
+                self.fields(o, 'maxdvFB FB_damp minFB_vel maxdvLR LR_damp minLR_vel eyeHeight FB_key LR_key', self.f)
+            if v >= 2:
+                o['forceDouble'] = self.i()
+        elif name == 'ParallelAction':
+            v = self.ver(name, (1, 2))
+            self.read('Action', o)
+            o['actions'] = self.vector()
+            o['waitState'] = self.i() if v == 2 else -1
+        elif name == 'VideoTexture':
+            v = self.ver(name, (0, 1))
+            self.read('Attribute', o)
+            o['videoUrl'] = self.string()
+            self.fields(o, 'videoWidth videoHeight', self.i)
+            o['autoPlay'] = self.b() if v else True
+        elif name == 'VideoWall':
+            v = self.ver(name, (0, 1))
+            self.read('Rect', o)
+            o['videoUrl'] = self.string()
+            self.fields(o, 'videoWidth videoHeight', self.i)
+            o['autoPlay'] = self.b()
+            o['videoRepeats'] = self.i() if v else 0
+        elif name == 'VideoControlAction':
+            v = self.ver(name, (0, 1))
+            self.read('Action', o)
+            o['videoMode'] = self.i()
+            o['repeat'] = self.i() if v else 0
+        elif name == 'Texture':
+            self.ver(name, (0,))
+        elif name == 'ScapePicTexture':
+            v = self.ver(name, (0, 1))
+            self.read('Texture', o)
+            if v == 0:
+                self.b()
+            if self.b():
+                o['movieRef'] = self.obj()
+                o['movieFrame'] = self.i()
+            else:
+                o['texture'] = self.string()
+        elif name == 'ScapePicMovie':
+            v = self.ver(name, (0, 1, 2))
+            o['movie'] = self.string()
+            if v == 0:
+                self.b()
+        elif name == 'SubclumpShape':
+            self.read('Shape', o)
+        elif name == 'GravityAction':
+            v = self.ver(name, (0, 1, 2, 3, 4))
+            self.read('Action', o)
+            if v == 0:
+                self.obj()
+            if v <= 2:
+                o['cycleTime'] = self.f()
+            o['force'] = self.i()
+            if v in (2, 3):
+                self.fields(o, 'xDest yDest', self.f)
+            if v == 3:
+                o['zDest'] = self.f()
+        elif name == 'Drone':
+            self.ver('InterpolatedDrone', (0,))
+            self.ver(name, (0,))
+            self.read('WObject', o)
+        elif name == 'PosableDrone':
+            v = self.ver(name, (0, 1, 2))
+            self.read('Drone', o)
+            if v <= 1:
+                o['url'] = 'avatar:' + (self.string() or '') + '.rwx'
+        elif name == 'PostspinBehavior':
+            self.ver(name, (0,))
+            self.read('SpinBehavior', o)
+            self.fields(o, 'xCenter yCenter zCenter', self.f)
+        elif name == 'VehicleShape':
+            v = self.ver(name, (0, 1, 2))
+            if v == 2:
+                o['fixedCamera'] = self.b()
+                self.fields(o, 'camX camY camZ camRoll camPitch camYaw camAimX camAimY camAimZ eyeHeight', self.f)
+            if v >= 1:
+                o['promptString'] = self.string()
+                self.fields(o, 'rearEndRatio frontalArea wheelDiameter coeffKineticFriction coeffStaticFriction mass gearRatio1 gearRatio2 gearRatio3 gearRatio4 gearRatio5 maxEngineTorque tireAdhesiveLimit shockDampingCoeff shockLength rpmTorquePeak idleRPM', self.f)
+                o['stickShift'] = self.b()
+                self.fields(o, 'initialGas adjustCogX adjustCogY adjustCogZ', self.f)
+            self.read('PosableShape', o)
+        elif name == 'SetZoomMode':
+            self.ver(name, (0,))
+            self.read('Action', o)
+        elif name == 'BuildRamp':
+            o['built'] = self.b()
+            o['stairName'] = self.string()
+            self.fields(o, 'length width pWidth pHeight dz lintelZ floorTileX floorTileY ceilTileX ceilTileY leftTileX leftTileY rightTileX rightTileY', self.f)
+        elif name == 'SetURLAction':
+            self.ver(name, (1,))
+            self.read('SetPropertyAction', o)
+            o['value'] = self.string()
+        elif name == 'RollingAttribute':
+            self.ver(name, (0, 1))
+            self.read('Attribute', o)
+            self.fields(o, 'initialKickVel rollFactor', self.f)
+        elif name == 'PitchDriver':
+            v = self.ver(name, (0, 1))
+            self.read('SwitchableBehavior', o)
+            if v == 0:
+                self.f()
+            self.fields(o, 'pitchVel maxPitchAcceleration pitchDamping minPitchVel pitchKey', self.f)
+        elif name == 'PortalConnectAction':
+            v = self.ver(name, (1, 2))
+            self.read('Action', o)
+            self.fields(o, 'farWorld farRoom farPortalName', self.string)
+            o['biconnect'] = self.b() if v == 2 else False
+        elif name == 'SlidingDoorAction':
+            v = self.ver(name, (0, 1))
+            self.read('Action', o)
+            self.maybe()
+            o['configured'] = self.b()
+            self.fields(o, 'open close wait', self.maybe)
+            self.fields(o, 'direction extent openTime holdTime closeTime', self.i)
+            o['portalName'] = self.string()
+            if v == 1:
+                o['portal'] = self.maybe()
+        elif name == 'Mirror':
+            self.read('Portal', o)
+        elif name == 'CameraConveyor':
+            v = self.ver(name, (0, 1))
+            if v == 1:
+                self.read('SuperRoot', o)
+            o['velocityPoint'] = self.obj()
+        elif name in ('AddHandler', 'RemoveHandler'):
+            v = self.ver(name, (0, 1, 2))
+            if v >= 1:
+                self.read('SuperRoot', o)
+            o['handlers'] = self.vector() if v == 2 else ([self.obj()] if self.b() else [])
+        elif name == 'Stair':
+            v = self.ver(name, (0, 1))
+            self.read('Room', o)
+            self.fields(o, 'length rise', self.f)
+            o['lengthwise'] = self.i() if v == 1 else 1
+            self.fields(o, 'bottom top', self.obj)
+        elif name == "SuperRoot":
             v = self.ver(name, (0, 1, 2))
             o["name"] = self.string()
             if v == 1:

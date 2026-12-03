@@ -2,6 +2,7 @@ export interface LegacyObject {
   id: number;
   type: string;
   sourceWorldId?: string;
+  invalidTransform?: boolean;
   worldId?: string | null;
   farWorldId?: string | null;
   vertices?: number[];
@@ -100,6 +101,7 @@ export interface LegacyObject {
   ax?: number;
   ay?: number;
   az?: number;
+  waitState?: number;
 }
 
 export interface ModelBatch {
@@ -144,6 +146,8 @@ export interface ImportReport {
   importedWorlds?: number;
   totalRooms?: number;
   audioConverted?: number;
+  issueCount?: number;
+  emptyModels?: number;
   avatarRestoration?: { models:number; animations:number; issues:{source:string;detail:string}[]; aliasRecovery:string };
   limitations: string[];
   issues: { kind: string; source: string; detail: string }[];
@@ -153,8 +157,8 @@ export interface WorldData {
   name: string;
   defaultRoom: string;
   rooms: { id: number; name: string; worldId?: string }[];
-  worlds?: { id: string; name: string; defaultRoom: string; rooms: number[]; report: ImportReport }[];
-  catalog?: { id: string; name: string; status: 'ready' | 'compatible' | 'unsupported'; roomCount?: number; error?: string }[];
+  worlds?: { id: string; name: string; defaultRoom: string; rooms: number[]; report: ImportReport; assetUrl?: string; eager?: boolean; baseline?: boolean }[];
+  catalog?: { id: string; name: string; status: 'ready' | 'compatible' | 'unsupported'; roomCount?: number; issueCount?: number; error?: string }[];
   audioTracks?: { id: string; name: string; worldId: string; url: string }[];
   graph: { root: number; objects: Record<string, LegacyObject>; versions: Record<string, number> };
   models: Record<string, { batches: ModelBatch[]; unsupportedCommands: string[] } | null>;

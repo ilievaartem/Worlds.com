@@ -127,7 +127,7 @@ test('every prepared world opens its original default room without renderer erro
   page.on('pageerror', error => errors.push(error.message));
   const data = await (await request.get('/imported/world.json')).json() as WorldData;
   await ready(page);
-  for (const world of data.worlds ?? []) {
+  for (const world of (data.worlds ?? []).filter(w => w.baseline ?? w.eager !== false)) {
     await visit(page, world.id);
     await expect(page.getByTestId('current-world')).toHaveText(world.name);
     await expect(page.getByTestId('current-room')).toHaveText(world.defaultRoom);

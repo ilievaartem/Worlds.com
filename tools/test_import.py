@@ -144,14 +144,19 @@ class ArchiveRegressionTests(unittest.TestCase):
 
     def test_catalogue_has_unique_rooms_valid_references_and_real_audio(self):
         data = json.loads(Path('/app/public/imported/world.json').read_text())
-        self.assertEqual(len(data['catalog']), 598)
-        self.assertGreaterEqual(len(data['worlds']), 16)
+        self.assertEqual(len(data['catalog']), 619)
+        self.assertGreaterEqual(len(data['worlds']), 594)
+        self.assertGreaterEqual(len(data['rooms']), 4903)
+        self.assertLess(Path('/app/public/imported/world.json').stat().st_size, 3_000_000)
+        self.assertTrue(all(o.get('sourceWorldId') == 'GroundZero/groundzero.world' for o in data['graph']['objects'].values()))
         ids = [r['id'] for r in data['rooms']]
         self.assertEqual(len(ids), len(set(ids)))
         for obj in data['graph']['objects'].values():
             for ref in obj.get('children', []):
                 self.assertIn(str(ref), data['graph']['objects'])
-        midi = next(t for t in data['audioTracks'] if t['id'].lower().endswith('.mid'))
+        gallery = next(w for w in data['worlds'] if w['id'] == 'AvatarGallery/avatar.world')
+        packet = json.loads((Path('/app/public') / gallery['assetUrl'].lstrip('/')).read_text())
+        midi = next(t for t in packet['audioTracks'] if t['id'].lower().endswith('.mid'))
         self.assertEqual((Path('/app/public') / midi['url'].lstrip('/')).read_bytes()[:4], b'RIFF')
 
     def test_indexed_penguin_mov_preserves_compressed_payload(self):
