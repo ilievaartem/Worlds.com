@@ -63,6 +63,23 @@ test('a live portal shows its destination background instead of the opaque retur
   expect(maximum).toBeLessThan(30);
 });
 
+test('a planar mirror reflects a coloured wall behind the camera', async ({page}) => {
+  await fixture(page);
+  await page.evaluate(() => {
+    const v=(window as any).viewer, objects=v.data.graph.objects;
+    const matrix=(sx:number,sz:number,y:number)=>[sx,0,0,0,0,1,0,0,0,0,sz,0,-sx/2,y,0,1];
+    objects[70]={id:70,type:'Mirror',flags:3,matrix:matrix(400,300,0)};
+    objects[71]={id:71,type:'Rect',flags:1,matrix:matrix(2000,1000,-600),material:72};
+    objects[72]={id:72,type:'Material',color:[255,0,0]};
+    objects[1].children.push(70,71);v.views.delete(1);v.setRoom(1);v.setPose([0,-300,120],0,0);
+  });
+  await expect.poll(()=>page.evaluate(()=>{
+    const v=(window as any).viewer, mirror=[...v.mirrors][0] as any;
+    const pixel=new Uint16Array(4);v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),256,256,1,1,pixel);return Array.from(pixel);
+  })).toEqual([15360,0,0,15360]);
+  await page.screenshot({path:'artifacts/classic-mirror.png'});
+});
+
 test('third person shows the selected original billboard without moving the logical player', async ({page}) => {
   await fixture(page);
   const before = await page.evaluate(() => (window as any).viewer.getPose());

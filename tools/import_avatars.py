@@ -5,6 +5,7 @@ import posixpath
 import re
 from collections import defaultdict
 from pathlib import Path
+from PIL import Image, ImageDraw
 
 from avatar_formats import read_bod, read_seq
 
@@ -177,6 +178,21 @@ def export_avatars(importer, manifest):
             report['models'] += 1
         except (ValueError, KeyError) as exc:
             report['issues'].append({'source': path, 'detail': str(exc)})
+    # penguinm.mov stores the upper/lower 128px tiles, not two temporal frames.
+    # The former first-frame export cropped the avatar at its chest.
+    penguin = next((a for a in existing if a['id'] == 'penguin'), None)
+    if penguin:
+        url = importer.texture('penguinm2v*.mov', 'worldplayer.exe/AvatarGallery/tex')
+        if url:
+            with Image.open(importer.output / url.removeprefix('/imported/')) as source:
+                image = source.convert('RGBA')
+                for corner in ((0, 0), (image.width - 1, 0)):
+                    ImageDraw.floodfill(image, corner, (0, 0, 0, 0), thresh=0)
+                bounds = image.getbbox()
+                if bounds:
+                    image = image.crop(bounds)
+                image.save(importer.output / 'textures/avatar-penguin-full.png')
+                penguin.update(url='/imported/textures/avatar-penguin-full.png', aspect=image.width/image.height)
     manifest['avatars'] = existing
     clips = []
     for path in sorted(p for p in set(importer.names.values()) if p.endswith('.seq')):

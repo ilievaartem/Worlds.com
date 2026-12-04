@@ -28,6 +28,23 @@ test('parallel FIRST resumes its parent while remaining children continue with i
   expect(messages).toEqual(['quick', 'parent', 'slow']); expect(runner.owner(7)).toBe(1);
 });
 
+test('postspin rotates an object around its authored pivot without accumulating drift', () => {
+  const data=fixture([{id:1,type:'WObject',matrix:new THREE.Matrix4().makeTranslation(10,0,0).toArray(),handlers:[2]},
+    {id:2,type:'PostspinBehavior',cycleTime:4,ax:0,ay:0,az:1,xCenter:0,yCenter:0,zCenter:0}]);
+  const runner=runtime(data), object=new THREE.Group();runner.enter(new Map([[1,object]]));runner.tick(1,new THREE.Vector3());
+  expect(new THREE.Vector3().setFromMatrixPosition(object.matrix).x).toBeCloseTo(0);
+  expect(new THREE.Vector3().setFromMatrixPosition(object.matrix).y).toBeCloseTo(10);
+  runner.tick(3,new THREE.Vector3());expect(new THREE.Vector3().setFromMatrixPosition(object.matrix).x).toBeCloseTo(10);
+});
+
+test('unsupported native actions warn once per type and reset on room entry', () => {
+  const messages:string[]=[],data=fixture([{id:1,type:'WObject',matrix,actions:[2]},{id:2,type:'GravityAction'}]);
+  const runner=runtime(data,[],messages),nodes=new Map([[1,new THREE.Group()]]);
+  runner.enter(nodes);runner.trigger([2]);runner.tick(0,new THREE.Vector3());runner.trigger([2]);runner.tick(0,new THREE.Vector3());
+  expect(messages).toHaveLength(1);expect(messages[0]).toContain('GravityAction');
+  runner.enter(nodes);runner.trigger([2]);runner.tick(0,new THREE.Vector3());expect(messages).toHaveLength(2);
+});
+
 test('nested startup animation inherits its owner, completes on the last frame and zero-loop sequences stay idle', () => {
   const frames: string[] = [], messages: string[] = [];
   const data = fixture([

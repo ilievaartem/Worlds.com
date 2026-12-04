@@ -273,8 +273,8 @@ export function App() {
 
   return <main className="player-shell" ref={shell}>
     <header className="titlebar">
-      <div className="app-title"><span className="app-icon" aria-hidden="true">W</span><span>WorldsPlayer <span className="title-secondary">/ Browser Restoration</span></span></div>
-      <span className="version-tag">LOCAL · v0.6</span>
+      <div className="app-title"><img className="classic-logo" src="/imported/ui/wlogo.gif" alt="" /><span>WorldsPlayer by Worlds Inc. <span className="title-secondary">— {worldName}</span></span></div>
+      <span className="version-tag">LOCAL · v0.7</span>
     </header>
 
     <nav className="menubar" aria-label="Головне меню">
@@ -289,6 +289,7 @@ export function App() {
       <button data-testid="report" onClick={() => openPanel('report')} disabled={!data}>Імпорт</button>
       <button data-testid="help" onClick={() => openPanel('help')}>Керування</button>
       <button data-testid="settings" onClick={() => openPanel('settings')}>Налаштування</button>
+      <button data-testid="classic-view" onClick={() => {setCameraMode('third');setCameraDistance(250);setFieldOfView(65);setChatHeight(110);setPixelated(true);}}>Класичний вигляд</button>
       <span className="menu-note">Оригінальні світи, новий браузерний клієнт</span>
     </nav>
 

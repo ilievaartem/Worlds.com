@@ -3,6 +3,8 @@ export interface LegacyObject {
   type: string;
   sourceWorldId?: string;
   invalidTransform?: boolean;
+  lightPosition?: number;
+  lightColor?: number;
   worldId?: string | null;
   farWorldId?: string | null;
   vertices?: number[];
@@ -101,6 +103,9 @@ export interface LegacyObject {
   ax?: number;
   ay?: number;
   az?: number;
+  xCenter?: number;
+  yCenter?: number;
+  zCenter?: number;
   waitState?: number;
 }
 

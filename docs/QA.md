@@ -1,6 +1,6 @@
 # QA inventory
 
-The first inventory and results below describe v0.1. Current v0.6 checks and
+The first inventory and results below describe v0.1. Current v0.7 checks and
 remaining limitations are recorded at the end of this file.
 
 Initial view: the full player frame, 3D scene, navigation, room name, local-only
@@ -243,3 +243,23 @@ Video and exact mirrors remain static surfaces; MOV variants and RWG texture
 bindings are incomplete. Eight corrupt objects are deliberately hidden.
 Every one of the 4,903 rooms was parsed/indexed; this is not a screenshot review
 of every room or a side-by-side comparison against the native client.
+
+## v0.7 — classic chrome and engine changes
+
+- 28 focused Playwright checks passed for navigation, classic UI, actors,
+  original actions, multiplayer, music and 16 baseline world defaults.
+- A further 11 UI/avatar checks passed after the MOV sprite update; these
+  cover desktop and mobile layouts, profile persistence, peer rigs, room search,
+  dialogs, report downloads, movement and the Ground Zero room walk-through.
+- Mirror regression reads the actual half-float render target and verifies a
+  reflected red wall behind the camera. Postspin has a numeric pivot/drift test.
+- Python: 28 tests passed, including the native penguin's 110×175 complete body
+  and transparent corner. TypeScript and the 44-module production build passed.
+- Browser audit: all 594 defaults opened with no page or imported-resource HTTP
+  errors after adding the mirror/model-lighting code. This audit checks scenes,
+  not all classic UI controls and not exact parity with the original client.
+- Reviewed `artifacts/classic-desktop.png`, desktop/mobile player screenshots,
+  `classic-mirror.png` and the reconstructed `penguin-full.png`.
+
+This release intentionally does not certify complete native physics, all MOV
+layouts, all original actions, recursive mirrors, or pixel-identical rendering.

@@ -115,3 +115,11 @@ Import the complete compatible catalogue, validate references/resources, exercis
 all new world defaults automatically and visually inspect representative scenes
 and contact sheets. Extend format, loader, API and browser regression coverage;
 document precise counts and any remaining unsupported behavior.
+
+## Seventh milestone — original player presentation and engine fidelity
+
+Recreate blue compact chrome, narrow right navigation/people rail and pale chat
+using the supplied screenshot and original local assets. Preserve responsive
+controls and dialogs. Retain React/TypeScript and Node. Add bounded planar
+mirrors and data-only actions; check collisions using synthetic fixtures.
+Document fidelity limits rather than claiming the entire engine is reproduced.

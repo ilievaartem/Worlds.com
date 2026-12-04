@@ -276,8 +276,8 @@ class Importer:
                         obj[key + 'Url'] = self.audio(obj[key], base)
             if obj['type'] == 'WebPageWall':
                 self.issue('web-page', world, 'Embedded web content is not executed; only the original link is offered')
-            if obj['type'] in ('VideoWall', 'VideoTexture', 'Mirror'):
-                self.issue('native-effect', world, f'{obj["type"]}: static surface is preserved; native video/reflection is not reproduced')
+            if obj['type'] in ('VideoWall', 'VideoTexture'):
+                self.issue('native-effect', world, f'{obj["type"]}: static surface is preserved; native video is not reproduced')
             if not normalize_transform(obj):
                 self.issue('damaged-transform', world, f'Object {obj["id"]} ({obj["type"]}) has a non-finite transform and is hidden')
         rooms = [o for o in objects.values() if o["type"] in ("Room", "WrStaircase", "WrRamp", "Stair")]

@@ -20,6 +20,18 @@ def string(value):
 
 
 class WorldFormatTests(unittest.TestCase):
+    def test_restored_penguin_has_its_full_body_and_transparent_background(self):
+        import json
+        from PIL import Image
+        path=Path('/app/public/imported/world.json')
+        if not path.exists():
+            self.skipTest('Original resources are not imported')
+        avatar=next(a for a in json.loads(path.read_text())['avatars'] if a['id']=='penguin')
+        with Image.open(Path('/app/public') / avatar['url'].lstrip('/')) as image:
+            self.assertEqual(image.size,(110,175))
+            self.assertAlmostEqual(avatar['aspect'],110/175)
+            self.assertEqual(image.convert('RGBA').getpixel((0,0))[3],0)
+
     def test_native_padding_is_normalized_and_corrupt_surfaces_are_hidden(self):
         matrix = [1, 0, 0, float('nan'), 0, 1, 0, float('inf'), 0, 0, 1, 0, 5, 6, 7, 1]
         good = {'matrix': matrix[:], 'scale': [1, 1, 1], 'flags': 3}

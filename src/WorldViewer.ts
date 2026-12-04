@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { Reflector } from 'three/examples/jsm/objects/Reflector.js';
 import type { AvatarOutfit, LegacyObject, ModelBatch, PlayerState, ViewStats, WorldData } from './types';
 import { AvatarAssets, AvatarActor, outfitKey } from './AvatarActor';
 import { portalFrame, portalTransform, crossesPortal } from './portalMath';
@@ -78,6 +79,9 @@ export class WorldViewer {
   private peers = new Map<string, THREE.Group>();
   private extraMaterials: THREE.Material[] = [];
   private extraTextures: THREE.Texture[] = [];
+  private mirrors = new Set<Reflector>();
+  private mirrorDepth = 0;
+  private mirrorBudget = 2;
   private repository: WorldRepository;
   private visitGeneration = 0;
   private disposed = false;
@@ -106,7 +110,7 @@ export class WorldViewer {
     this.setSelfAvatar(data.avatars?.[0]?.id ?? '');
     this.runtime = new LegacyRuntime(data, {
       texture: (target, url) => target.traverse(child => {
-        if (child instanceof THREE.Mesh && (child.material instanceof THREE.MeshBasicMaterial || child.userData.actionMaterial instanceof THREE.MeshBasicMaterial)) {
+        if (child instanceof THREE.Mesh && (child.material instanceof THREE.MeshBasicMaterial || child.material instanceof THREE.MeshLambertMaterial || child.userData.actionMaterial instanceof THREE.MeshBasicMaterial)) {
           if (child.userData.actionMaterial) child.material = child.userData.actionMaterial;
           if (!child.userData.animatedMaterial) {
             child.material = child.material.clone(); child.userData.animatedMaterial = true;
@@ -281,7 +285,19 @@ export class WorldViewer {
       }
       return mesh;
     };
-    if (['Rect', 'WebPageWall', 'WearWall', 'VideoWall', 'Mirror'].includes(node.type) || isPortal(node)) {
+    if (node.type === 'Mirror' && !background && this.mirrors.size < 16) {
+      const geometry = new THREE.PlaneGeometry(1, 1).translate(.5, .5, 0);
+      const mirror = new Reflector(geometry, { textureWidth:512, textureHeight:512, color:0xffffff, clipBias:.003 });
+      mirror.rotation.x = Math.PI / 2;
+      mirror.userData.node = node;
+      const reflect = mirror.onBeforeRender.bind(mirror);
+      mirror.onBeforeRender = (...args) => {
+        if (this.mirrorDepth || this.mirrorBudget <= 0) return;
+        this.mirrorBudget--; this.mirrorDepth++;
+        try { reflect(...args); } finally { this.mirrorDepth--; }
+      };
+      group.add(mirror); view.meshes.push(mirror); view.colliders.push(mirror); this.mirrors.add(mirror);
+    } else if (['Rect', 'WebPageWall', 'WearWall', 'VideoWall', 'Mirror'].includes(node.type) || isPortal(node)) {
       const u = node.u ?? 1, v = node.v ?? 1, x = node.uOff ?? 0, y = node.vOff ?? 0;
       const geometry = this.geometry(`rect-${id}`, [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1],
         [x, y, x + u, y, x + u, y + v, x, y, x + u, y + v, x, y + v]);
@@ -308,7 +324,12 @@ export class WorldViewer {
       addMesh(this.geometry(`patch-${id}`, positions, [0, 0, 0, v, u, v, 0, 0, u, v, u, 0]), this.material(this.get(node.material)));
     } else if (['Shape', 'PosableShape', 'SubclumpShape', 'VehicleShape'].includes(node.type) && node.url) {
       this.data.models[node.url]?.batches.forEach((batch, i) => {
-        addMesh(this.geometry(`${node.url}-${i}`, batch.positions, batch.uvs), this.material(undefined, batch));
+        const base = this.material(undefined, batch);
+        const lit = new THREE.MeshLambertMaterial({map:base.map,color:base.color,side:base.side,opacity:base.opacity,transparent:base.transparent,alphaTest:base.alphaTest,wireframe:this.wireframe});
+        this.extraMaterials.push(lit);
+        const mesh = new THREE.Mesh(this.geometry(`${node.url}-${i}`, batch.positions, batch.uvs), lit);
+        mesh.userData.node = node; group.add(mesh);
+        if (!background) { view.meshes.push(mesh); if ((node.flags ?? 0) & 2) view.colliders.push(mesh); }
       });
     }
     for (const child of node.children ?? []) {
@@ -325,6 +346,18 @@ export class WorldViewer {
     const view: RoomScene = { scene: new THREE.Scene(), root: new THREE.Group(), background: new THREE.Scene(), backgroundRoot: new THREE.Group(), nodes: new Map(), meshes: [], portals: [], colliders: [] };
     view.root.rotation.x = view.backgroundRoot.rotation.x = -Math.PI / 2;
     view.scene.add(view.root); view.background.add(view.backgroundRoot);
+    // Original Room exposes a directional light and an opposite half-strength
+    // light. Prelit wall textures remain unlit to avoid applying light twice.
+    const position = this.get(room.lightPosition)?.xyz ?? [-1, 1, -1];
+    const lightColor = (room.lightColor ?? 0xffffff) & 0xffffff;
+    for (const scene of [view.scene, view.background]) {
+      scene.add(new THREE.AmbientLight(0xffffff, .45));
+      for (const [sign, strength] of [[1, .6], [-1, .3]]) {
+        const light = new THREE.DirectionalLight(lightColor, strength);
+        light.position.set(sign * position[0], sign * position[2], -sign * position[1]);
+        scene.add(light);
+      }
+    }
     view.background.background = new THREE.Color(room.sky == null ? 0x080b10 : room.sky & 0xffffff);
     this.views.set(id, view);
     if (room.background) {
@@ -414,6 +447,7 @@ export class WorldViewer {
       }
     });
     for (const [key, value] of this.geometryCache) if (!geometry.has(value)) { value.dispose(); this.geometryCache.delete(key); }
+    for (const mirror of this.mirrors) if (!geometry.has(mirror.geometry)) { mirror.dispose(); mirror.geometry.dispose(); this.mirrors.delete(mirror); }
     for (const [key, value] of this.materialCache) if (!materials.has(value)) {
       if (value.map instanceof THREE.CanvasTexture) value.map.dispose();
       value.dispose(); this.materialCache.delete(key);
@@ -672,7 +706,7 @@ export class WorldViewer {
   setWireframe(value: boolean) {
     this.wireframe = value;
     this.materialCache.forEach(material => { material.wireframe = value; });
-    this.extraMaterials.forEach(material => { if (material instanceof THREE.MeshBasicMaterial) material.wireframe = value; });
+    this.extraMaterials.forEach(material => { if (material instanceof THREE.MeshBasicMaterial || material instanceof THREE.MeshLambertMaterial) material.wireframe = value; });
     if (value) this.portals.forEach(portal => { portal.material = portal.userData.fallback; });
   }
 
@@ -878,6 +912,7 @@ export class WorldViewer {
   }
 
   private animate = (time: number) => {
+    this.mirrorBudget = 2;
     const dt = Math.min((time - (this.last || time)) / 1000, 0.05);
     this.last = time;
     if (this.keys.has('ArrowLeft')) this.yaw += dt * 1.6;
@@ -892,7 +927,7 @@ export class WorldViewer {
       const delta = direction.multiplyScalar(step), next = this.camera.position.clone().add(delta);
       let crossed = false;
       if (time > this.portalCooldown) for (const portal of this.portals) {
-        if (this.visible(portal) && (portal.userData.node.type !== 'AnimatingDoor' || portal.parent?.userData.doorOpen) && crossesPortal(this.camera.position, next, portal.matrixWorld) && this.destination(portal.userData.node)) {
+        if (this.visible(portal) && (portal.userData.node.type !== 'AnimatingDoor' || portal.parent?.userData.doorOpen) && crossesPortal(this.camera.position, next, portal.matrixWorld) && this.destination(portal.userData.node) && this.clearPath(delta)) {
           this.camera.position.copy(next); this.travel(portal); crossed = true; break;
         }
       }
@@ -928,6 +963,7 @@ export class WorldViewer {
   };
 
   dispose() {
+    this.mirrors.forEach(mirror => { mirror.dispose(); mirror.geometry.dispose(); }); this.mirrors.clear();
     this.disposed = true;
     this.visitGeneration++;
     this.repository.dispose();

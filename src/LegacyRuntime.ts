@@ -25,6 +25,7 @@ export class LegacyRuntime {
   private movementTokens = new Map<number, number>();
   private instructionBudget = 2048;
   private spatialSounds = new Map<number, { owner: number; action: LegacyObject }>();
+  private unsupported = new Set<string>();
   enabled = true;
   actionCount = 0;
 
@@ -58,6 +59,7 @@ export class LegacyRuntime {
 
   enter(nodes: Map<number, THREE.Object3D>) {
     this.generation++;
+    this.unsupported.clear();
     this.nodes = nodes; this.jobs = []; this.inside.clear(); this.clock = 0;
     this.doors.clear();
     this.advancing.clear(); this.overrides.clear(); this.spatialSounds.clear(); this.movementTokens.clear();
@@ -267,7 +269,10 @@ export class LegacyRuntime {
         } while (true);
       } else this.writeProperty(targetValue, property, value);
     }
-    // PosableAction needs the original articulated skeleton/animation decoder.
+    else if (['GravityAction','TradeAction','VideoControlAction','PortalConnectAction','SlidingDoorAction','SetURLAction','PosableAction'].includes(action.type) && !this.unsupported.has(action.type)) {
+      this.unsupported.add(action.type);
+      this.bindings.message(`Дію ${action.type} ще не відтворено браузерним рушієм.`);
+    }
   }
 
   tick(dt: number, camera: THREE.Vector3) {
@@ -295,11 +300,15 @@ export class LegacyRuntime {
       }
       for (const handlerId of this.get(id)?.handlers ?? []) {
         const handler = this.get(handlerId);
-        if (handler?.type === 'SpinBehavior') {
+        if (handler && ['SpinBehavior', 'PostspinBehavior'].includes(handler.type) && (handler.cycleTime ?? 20) > 0) {
           const base = this.get(id)?.matrix;
           if (base) {
             const angle = this.clock / 1000 / Math.max(.01, handler.cycleTime ?? 20) * Math.PI * 2;
-            object.matrix.fromArray(base).multiply(new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(handler.ax ?? 0, handler.ay ?? 0, handler.az ?? 1).normalize(), angle));
+            const rotation = new THREE.Matrix4().makeRotationAxis(new THREE.Vector3(handler.ax ?? 0, handler.ay ?? 0, handler.az ?? 1).normalize(), angle);
+            if (handler.type === 'PostspinBehavior') {
+              const x=handler.xCenter??0,y=handler.yCenter??0,z=handler.zCenter??0;
+              object.matrix.makeTranslation(x,y,z).multiply(rotation).multiply(new THREE.Matrix4().makeTranslation(-x,-y,-z)).multiply(new THREE.Matrix4().fromArray(base));
+            } else object.matrix.fromArray(base).multiply(rotation);
             object.matrixWorldNeedsUpdate = true;
           }
         } else if (handler?.type === 'ProximitySensor') {
