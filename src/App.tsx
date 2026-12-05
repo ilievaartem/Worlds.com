@@ -38,7 +38,7 @@ export function App() {
   const [consoleTab, setConsoleTab] = useState<'chat' | 'log'>('chat');
   const [walking, setWalking] = useState(() => saved('worlds-walking', true));
   const [animations, setAnimations] = useState(() => saved('worlds-animations', true));
-  const [cameraMode, setCameraMode] = useState<'first'|'third'>(() => saved<string>('worlds-camera', 'first') === 'third' ? 'third' : 'first');
+  const [cameraMode, setCameraMode] = useState<'first'|'third'>(() => saved<string>('worlds-camera', 'third') === 'third' ? 'third' : 'first');
   const [fieldOfView, setFieldOfView] = useState(() => Math.max(45, Math.min(100, saved('worlds-fov', 65))));
   const [cameraDistance, setCameraDistance] = useState(() => Math.max(120, Math.min(600, saved('worlds-camera-distance', 250))));
   const [minimap, setMinimap] = useState(() => saved('worlds-minimap', false));
@@ -52,7 +52,7 @@ export function App() {
   const [track, setTrack] = useState('');
   const [musicPlaying, setMusicPlaying] = useState(false);
   const music = useRef<HTMLAudioElement>(null);
-  const [chatHeight, setChatHeight] = useState(() => Math.max(110, Math.min(400, saved<number>('worlds-chat-height', 180))));
+  const [chatHeight, setChatHeight] = useState(() => Math.max(110, Math.min(400, saved<number>('worlds-chat-height', 130))));
   const resizeChat = useRef<{ y: number; height: number } | null>(null);
   const [muted, setMuted] = useState<string[]>(() => saved('worlds-muted-names', []));
   const [emoji, setEmoji] = useState(false);
@@ -265,20 +265,7 @@ export function App() {
   }
   async function toggleFullscreen() { try { if (document.fullscreenElement) await document.exitFullscreen(); else await shell.current?.requestFullscreen(); } catch { log('Повноекранний режим недоступний у цьому браузері.'); } }
 
-  if (error) return <main className="startup-screen"><div className="startup-card">
-    <span className="wordmark">WORLDS</span><h1>Потрібні ресурси світу</h1><p>{error}</p>
-    <p>У папці проєкту виконайте:</p><pre>docker compose --profile tools run --rm importer</pre>
-    <button data-testid="retry-import" onClick={() => window.location.reload()}>Перевірити знову</button>
-  </div></main>;
-
-  return <main className="player-shell" ref={shell}>
-    <header className="titlebar">
-      <div className="app-title"><img className="classic-logo" src="/imported/ui/wlogo.gif" alt="" /><span>WorldsPlayer by Worlds Inc. <span className="title-secondary">— {worldName}</span></span></div>
-      <span className="version-tag">LOCAL · v0.7</span>
-    </header>
-
-    <nav className="menubar" aria-label="Головне меню">
-      <button data-testid="home" onClick={home} disabled={!data}>Ground Zero</button>
+  const mainMenu = <nav className="menubar" aria-label="Головне меню">
       <button data-testid="worlds" onClick={() => openPanel('worlds')} disabled={!data}>Світи</button>
       <button data-testid="portals" onClick={() => openPanel('portals')} disabled={!data}>Переходи</button>
       <button data-testid="avatar" onClick={() => { setDraftName(profile.name); setDraftAvatar(profile.avatarId); setDraftOutfit(profile.outfit ?? {}); openPanel('avatar'); }}>Персонаж</button>
@@ -291,16 +278,30 @@ export function App() {
       <button data-testid="settings" onClick={() => openPanel('settings')}>Налаштування</button>
       <button data-testid="classic-view" onClick={() => {setCameraMode('third');setCameraDistance(250);setFieldOfView(65);setChatHeight(110);setPixelated(true);}}>Класичний вигляд</button>
       <span className="menu-note">Оригінальні світи, новий браузерний клієнт</span>
-    </nav>
+    </nav>;
 
-    <div className="addressbar"><div className="history-buttons"><button data-testid="history-back" aria-label="Попередня кімната" onClick={() => historyStep(-1)} disabled={historyCursor <= 0}>‹</button><button data-testid="history-forward" aria-label="Наступна кімната" onClick={() => historyStep(1)} disabled={historyCursor >= history.length - 1}>›</button></div><span className="address-value">local://<span data-testid="current-world">{worldName}</span>/<strong data-testid="current-room">{roomName}</strong></span>
+  if (error) return <main className="startup-screen"><div className="startup-card">
+    <span className="wordmark">WORLDS</span><h1>Потрібні ресурси світу</h1><p>{error}</p>
+    <p>У папці проєкту виконайте:</p><pre>docker compose --profile tools run --rm importer</pre>
+    <button data-testid="retry-import" onClick={() => window.location.reload()}>Перевірити знову</button>
+  </div></main>;
+
+  return <main className="player-shell" ref={shell}>
+    <header className="titlebar">
+      <div className="app-title"><img className="classic-logo" src="/imported/ui/wlogo.gif" alt="" /><span>WorldsPlayer by Worlds Inc. <span className="title-secondary">— {worldName}</span></span></div>
+      <span className="version-tag">LOCAL · v0.8</span>
+    </header>
+
+
+
+    <div className="addressbar"><button className="home-button" data-testid="home" aria-label="Ground Zero" title="Ground Zero" onClick={home} disabled={!data}>⌂</button><div className="history-buttons"><button data-testid="history-back" aria-label="Попередня кімната" onClick={() => historyStep(-1)} disabled={historyCursor <= 0}>‹</button><button data-testid="history-forward" aria-label="Наступна кімната" onClick={() => historyStep(1)} disabled={historyCursor >= history.length - 1}>›</button></div><span className="address-value">local://<span data-testid="current-world">{worldName}</span>/<strong data-testid="current-room">{roomName}</strong></span>
       <button data-testid="toggle-rooms" aria-expanded={sidebar} onClick={() => setSidebar(!sidebar)} className="rooms-toggle">Кімнати</button>
       <span className="local-badge" data-testid="connection-status">{online.status}</span>
     </div>
 
     <div className="workspace">
       <section className="view-column" aria-label="Перегляд світу">
-        <div className="viewport" ref={host} data-testid="viewport">
+        <div className="viewport" ref={host} data-testid="viewport" onPointerDown={()=>{if(sidebar)setSidebar(false);}}>
           {!data && <div className="loading-overlay"><span className="wordmark">WORLDS</span><p>Відкриваємо Ground Zero…</p></div>}
           {renderError && <div role="alert" className="render-error">{renderError}</div>}
           {data && !renderError && <>
@@ -358,6 +359,7 @@ export function App() {
       </section>
 
       <aside className={`sidebar ${sidebar ? 'sidebar-open' : ''}`} aria-label="Кімнати Ground Zero">
+        {mainMenu}
         <div className="world-brand"><span className="world-orbit">W</span><div><strong>WORLDS</strong><span>{worldName}</span></div></div>
         <div className="sidebar-heading"><span>ДОСЛІДЖУВАТИ</span><span className="room-count">{worldRooms.length}</span></div>
         <div className="self-profile">{data?.avatars?.find(a=>a.id===profile.avatarId)?.kind==='skeletal'?<span className="profile-3d-icon" aria-label="3D-персонаж">♙</span>:<img src={data?.avatars?.find(a => a.id === profile.avatarId)?.url} alt="" />}<span data-testid="profile-name">{profile.name}</span><button data-testid="bookmark-current" aria-label="Зберегти кімнату" aria-pressed={roomId !== null && bookmarks.includes(roomId)} onClick={toggleBookmark}>☆</button></div>
@@ -374,6 +376,7 @@ export function App() {
           <span>{player.name}{player.id === online.selfId ? ' (ви)' : ''}{player.away?' · відійшов':''}</span>{player.id !== online.selfId && <span className="player-actions"><button data-testid={`whisper-${player.name}`} onClick={() => { setRecipient(player.id); setConsoleTab('chat'); }}>Приватно</button><button data-testid={`mute-${player.name}`} aria-pressed={muted.includes(player.name)} onClick={() => toggleMute(player.name)}>{muted.includes(player.name) ? 'Читати' : 'Ігнорувати'}</button></span>}
         </li>)}</ul></details>
         <div className="import-summary"><span>ВІДНОВЛЕНО З АРХІВУ</span><strong>{activeReport?.modelsConverted ?? '—'} моделей <i>/</i> {activeReport?.texturesConverted ?? '—'} текстур</strong><button data-testid="import-details" onClick={() => openPanel('report')}>Деталі імпорту</button></div>
+        <button className="rail-map" data-testid="rail-map" onClick={()=>openPanel('map')} disabled={!data} aria-label="Відкрити карту світів"><span className="rail-map-crop"><img src="/imported/ui/groundzero-map.gif" alt=""/></span><span>Universe Map</span></button>
       </aside>
     </div>
 
@@ -423,7 +426,8 @@ export function App() {
         {panel === 'map' && <><div className="original-map-crop"><img className="original-map" src="/imported/ui/groundzero-map.gif" alt="Оригінальна панель переходів між світами з архіву WorldsPlayer" /></div><p>Оригінальна панель переходів. Оберіть імпортований світ нижче або знайдіть інші в меню «Світи».</p><div className="destination-list">{data?.worlds?.map(w => <button key={w.id} data-testid={`map-world-${w.id}`} onClick={() => visitWorld(w.id)}>{w.name}<span>{w.rooms.length} кімнат · {w.id}</span></button>)}</div></>}
         {panel === 'report' && data && activeReport && <><p className="report-intro">Імпортовано справжні ресурси <strong>{activeReport.worldFile}</strong>. Старий клієнт і його сервери не запускаються.</p>
           <div className="report-grid"><div><strong>{activeReport.roomCount}</strong><span>кімнат</span></div><div><strong>{activeReport.objectCount}</strong><span>об’єктів</span></div><div><strong>{activeReport.modelsConverted}</strong><span>моделей</span></div><div><strong>{activeReport.texturesConverted}</strong><span>текстур</span></div></div>
-          <h2>Поточні можливості</h2><p>Каталог: {data.catalog?.length ?? 1} файлів; імпортовано {data.worlds?.length ?? 1} світів, {data.rooms.length} кімнат. Переходи між доступними світами, оригінальні звуки та основні дії підтримуються.</p><p>Оригінальних 3D-персонажів: {data.avatars?.filter(a=>a.kind==='skeletal').length??0}; анімацій: {data.avatarAnimations?.length??0}. Гардероб доступний у меню «Персонаж».</p><h2>Що ще потрібно відновити</h2><ul><li>Решту моделей персонажів, довільні коди аватарів, міміку та деякі MOV-текстури.</li><li>Повну сумісність усіх світів, точні дзеркала та фізику.</li><li>Акаунти, постійне збереження чату, пошту та редактор світів.</li></ul>
+          {activeReport.media && <p data-testid="media-report">Ресурсів зображень: {activeReport.media.resources}; декодованих кадрів і плиток: {activeReport.media.decodedFrames}; голограм із ракурсами: {activeReport.media.directionalHolograms}. MOV-плитки складаються в текстури, ракурси змінюються за напрямком камери, GIF/FLI відтворюються зі своїми затримками. Кнопка «Анімації» призупиняє часові анімації.</p>}
+          <h2>Поточні можливості</h2><p>Каталог: {data.catalog?.length ?? 1} файлів; імпортовано {data.worlds?.length ?? 1} світів, {data.rooms.length} кімнат. Переходи між доступними світами, оригінальні звуки та основні дії підтримуються.</p><p>Оригінальних 3D-персонажів: {data.avatars?.filter(a=>a.kind==='skeletal').length??0}; анімацій: {data.avatarAnimations?.length??0}. Гардероб доступний у меню «Персонаж».</p><h2>Що ще потрібно відновити</h2><ul><li>Відсутні й пошкоджені ресурси, довільні коди аватарів та міміку.</li><li>Повну сумісність усіх об’єктів, фізику, глибокі взаємні відображення та нативне відео.</li><li>Акаунти, постійне збереження чату, пошту та редактор світів.</li></ul>
           <details data-testid="import-issues"><summary data-testid="import-issues-toggle">Зауваження імпорту ({activeReport.issues.length})</summary><ul className="issue-list">{activeReport.issues.map((issue, i) => <li key={i}><code>{issue.source}</code><span>{issue.detail}</span></li>)}</ul></details>
           <a data-testid="download-report" href="/imported/report.json" download="worlds-import-report.json">Завантажити звіт JSON</a>
         </>}

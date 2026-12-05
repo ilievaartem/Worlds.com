@@ -89,10 +89,11 @@ test('emoji, resizable chat and a persistent local ignore list work with another
     const alice = await first.newPage(), bob = await second.newPage();
     await ready(alice); await name(alice, 'Emoji Alice');
     await ready(bob); await name(bob, 'Reader Bob');
+    const resizedHeight=String(Math.min(400,Number(await bob.getByTestId('chat-resize').getAttribute('aria-valuenow'))+40));
     await bob.getByTestId('chat-resize').focus();
     await bob.keyboard.press('ArrowUp');
     await bob.keyboard.press('ArrowUp');
-    await expect(bob.getByTestId('chat-resize')).toHaveAttribute('aria-valuenow', '220');
+    await expect(bob.getByTestId('chat-resize')).toHaveAttribute('aria-valuenow', resizedHeight);
     await alice.getByTestId('emoji-toggle').click();
     await alice.getByTestId('emoji-0').click();
     await expect(alice.getByTestId('chat-input')).toHaveValue('🙂');
@@ -106,7 +107,7 @@ test('emoji, resizable chat and a persistent local ignore list work with another
     await expect(alice.getByTestId('chat-messages')).toContainText(secret);
     await expect(bob.getByTestId('chat-messages')).not.toContainText(secret);
     await bob.reload();
-    await expect(bob.getByTestId('chat-resize')).toHaveAttribute('aria-valuenow', '220');
+    await expect(bob.getByTestId('chat-resize')).toHaveAttribute('aria-valuenow', resizedHeight);
     await expect(bob.getByTestId('chat-messages')).not.toContainText(secret);
     await bob.getByTestId('settings').click();
     await bob.getByTestId('unmute-Emoji Alice').click();

@@ -49,7 +49,7 @@ def import_catalog(importer, primary):
     paths = [primary] + [p for p in original if p != primary] + extra
     packet_dir = importer.output / 'worlds'
     packet_dir.mkdir(exist_ok=True)
-    converters = ('persister.py', 'catalog.py', 'rwx.py', 'rwg.py', 'import_world.py', 'import_catalog.py', 'lzh2.py')
+    converters = ('persister.py', 'catalog.py', 'rwx.py', 'rwg.py', 'import_world.py', 'import_catalog.py', 'lzh2.py', 'legacy_media.py')
     archive_signature = '\n'.join(f'{info.filename}:{info.CRC}:{info.file_size}' for info in importer.zip.infolist()).encode()
     revision = hashlib.sha256(archive_signature + b''.join((Path('tools') / name).read_bytes() for name in converters)).hexdigest()
     manifest = None

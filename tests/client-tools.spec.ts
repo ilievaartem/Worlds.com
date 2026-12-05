@@ -11,9 +11,15 @@ test('room URLs and portable bookmarks preserve world namespaces and validate in
 test('minimap projects original transforms into native XY, bounds cycles and marks missing worlds unavailable',()=>{
  const plan=roomPlan(tiny,1);expect(plan.outlines).toHaveLength(2);expect(plan.outlines[0][0]).toEqual([10,20]);expect(plan.outlines[0][1]).toEqual([110,20]);expect(plan.portals[0].available).toBe(false);expect(plan.portals[0].x).toBe(60);
 });
+
+test('minimap includes authored room environments and shows native mirrors as walls',()=>{
+ const data=structuredClone(tiny);data.graph.objects[1].children=[];data.graph.objects[1].environment=3;
+ Object.assign(data.graph.objects[5],{flags:7,farPortal:5,farWorld:undefined,farRoom:'Lobby'});
+ const plan=roomPlan(data,1);expect(plan.outlines).toHaveLength(2);expect(plan.portals).toEqual([]);
+});
 test('camera preferences, self avatar and actual room minimap survive a reload',async({page})=>{
  test.setTimeout(90_000);await page.goto('/');await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready','true');await expect(page.getByTestId('current-room')).toHaveText('Reception');
- await page.getByTestId('camera-mode').click();await expect(page.getByTestId('viewport')).toHaveAttribute('data-camera-mode','third');await expect(page.getByTestId('viewport')).toHaveAttribute('data-self-avatar','penguin');
+ await expect(page.getByTestId('viewport')).toHaveAttribute('data-camera-mode','third');await page.getByTestId('camera-mode').click();await expect(page.getByTestId('viewport')).toHaveAttribute('data-camera-mode','first');await page.getByTestId('camera-mode').click();await expect(page.getByTestId('viewport')).toHaveAttribute('data-camera-mode','third');await expect(page.getByTestId('viewport')).toHaveAttribute('data-self-avatar','penguin');
  await page.getByTestId('minimap-toggle').click();await expect(page.getByTestId('room-minimap')).toBeVisible();expect(await page.getByTestId('room-minimap').locator('polyline').count()).toBeGreaterThan(0);
  await page.getByTestId('settings').click();await page.getByTestId('field-of-view').focus();await page.keyboard.press('Home');await expect(page.getByTestId('viewport')).toHaveAttribute('data-field-of-view','45');await page.getByTestId('close-dialog').click();await page.reload();await expect(page.getByTestId('viewport')).toHaveAttribute('data-camera-mode','third');await expect(page.getByTestId('viewport')).toHaveAttribute('data-field-of-view','45');await expect(page.getByTestId('room-minimap')).toBeVisible();
 });

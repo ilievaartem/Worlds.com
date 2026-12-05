@@ -35,6 +35,7 @@ export interface LegacyObject {
   actions?: number[];
   material?: number;
   textureUrl?: string | null;
+  sideUrls?: string[];
   texture?: string | null;
   color?: number[];
   opacity?: number;
@@ -140,6 +141,7 @@ export interface AvatarAnimation {
 }
 
 export interface ImportReport {
+  media?: {resources:number; decodedFrames:number; timedResources:number; directionalHolograms:number};
   worldFile: string;
   worldSha256: string;
   objectCount: number;
@@ -159,6 +161,7 @@ export interface ImportReport {
 }
 
 export interface WorldData {
+  textureAnimations?: Record<string, TextureSequence>;
   name: string;
   defaultRoom: string;
   rooms: { id: number; name: string; worldId?: string }[];
@@ -171,6 +174,13 @@ export interface WorldData {
   avatars?: AvatarDefinition[];
   avatarAnimations?: AvatarAnimation[];
   avatarSlots?: Record<AvatarSlot, number[]>;
+}
+
+export interface TextureSequence {
+  frames: string[];
+  durations: number[];
+  loop: number;
+  format: string;
 }
 
 export interface ViewStats {

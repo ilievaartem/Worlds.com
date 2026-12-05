@@ -18,7 +18,7 @@ async function fixture(page: Page, options: { wall?: boolean; door?: boolean; po
   };
   const data = { name:'Navigation fixture', defaultRoom:'Fixture', rooms:[{id:1,name:'Fixture'},{id:40,name:'Other'}],
     graph:{root:1,objects,versions:{}}, models:{},report:{}, avatars:[{id:'one',label:'One',url:'/imported/navigation-avatar.svg',aspect:.6},{id:'two',label:'Two',url:'/imported/navigation-avatar.svg',aspect:1}] };
-  await page.route('**/imported/navigation-avatar.svg', route => route.fulfill({ contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="150"><rect x="10" y="10" width="70" height="130" rx="25" fill="#ffd047"/><circle cx="30" cy="50" r="7"/><circle cx="60" cy="50" r="7"/></svg>' }));
+  await page.route('**/imported/navigation-avatar.svg', route => route.fulfill({ contentType:'image/svg+xml', body:'<svg xmlns="http://www.w3.org/2000/svg" width="90" height="150"><rect x="10" y="10" width="70" height="130" rx="25" fill="#ffd047"/><rect x="25" y="110" width="40" height="25" fill="#0000ff"/><circle cx="30" cy="50" r="7"/><circle cx="60" cy="50" r="7"/></svg>' }));
   await page.route('**/__viewer-test', route => route.fulfill({ contentType:'text/html', body:`<!doctype html><html><body style="margin:0"><div id="host" data-testid="fixture" style="width:900px;height:600px"></div><script type="module">
     import {WorldViewer} from '/src/WorldViewer.ts';
     const host=document.getElementById('host');
@@ -69,15 +69,161 @@ test('a planar mirror reflects a coloured wall behind the camera', async ({page}
     const v=(window as any).viewer, objects=v.data.graph.objects;
     const matrix=(sx:number,sz:number,y:number)=>[sx,0,0,0,0,1,0,0,0,0,sz,0,-sx/2,y,0,1];
     objects[70]={id:70,type:'Mirror',flags:3,matrix:matrix(400,300,0)};
-    objects[71]={id:71,type:'Rect',flags:1,matrix:matrix(2000,1000,-600),material:72};
+    const wall=matrix(-2000,1000,-600);wall[5]=-1;
+    objects[71]={id:71,type:'Rect',flags:1,matrix:wall,material:72};
     objects[72]={id:72,type:'Material',color:[255,0,0]};
     objects[1].children.push(70,71);v.views.delete(1);v.setRoom(1);v.setPose([0,-300,120],0,0);
   });
   await expect.poll(()=>page.evaluate(()=>{
     const v=(window as any).viewer, mirror=[...v.mirrors][0] as any;
-    const pixel=new Uint16Array(4);v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),256,256,1,1,pixel);return Array.from(pixel);
+    const pixel=new Uint16Array(4);v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),64,450,1,1,pixel);return Array.from(pixel);
   })).toEqual([15360,0,0,15360]);
   await page.screenshot({path:'artifacts/classic-mirror.png'});
+});
+
+test('three scaled mirrors all update and include the separate room background', async ({page}) => {
+  await fixture(page);
+  await page.evaluate(() => {
+    const v=(window as any).viewer,objects=v.data.graph.objects;
+    objects[1].sky=0x00ff00;
+    for (let i=0;i<3;i++) {
+      const id=70+i;
+      objects[id]={id,type:'Mirror',flags:3,matrix:[180,0,0,0,0,1,0,0,0,0,300,0,(i-1)*200-90,0,0,1]};
+      objects[1].children.push(id);
+    }
+    v.views.delete(1);v.setRoom(1);v.setPose([0,-500,120],0,0);
+  });
+  await expect.poll(()=>page.evaluate(()=>{
+    const v=(window as any).viewer;
+    return [...v.mirrors].filter((m:any)=>m.parent?.parent===v.root).map((mirror:any)=>{
+      const pixel=new Uint16Array(4);v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),64,450,1,1,pixel);return Array.from(pixel);
+    });
+  })).toEqual([[0,15360,0,15360],[0,15360,0,15360],[0,15360,0,15360]]);
+  expect(await page.evaluate(()=>{const v=(window as any).viewer;return {target:v.renderer.getRenderTarget(),planes:v.renderer.clippingPlanes.length,depth:v.mirrorDepth};})).toEqual({target:null,planes:0,depth:0});
+});
+
+test('a rotated and sheared mirror keeps a correct reflected plane', async ({page}) => {
+  await fixture(page);
+  await page.evaluate(async () => {
+    const v=(window as any).viewer,objects=v.data.graph.objects,Matrix=v.root.matrix.constructor;
+    const rotation=new Matrix().makeRotationZ(Math.PI/5);
+    const mirror=new Matrix().set(400,0,50,-200, 0,1,0,0, 0,0,300,0, 0,0,0,1);
+    const wall=new Matrix().set(-2000,0,0,1000, 0,-1,0,-600, 0,0,1000,0, 0,0,0,1);
+    objects[70]={id:70,type:'Mirror',flags:3,matrix:rotation.clone().multiply(mirror).toArray()};
+    objects[71]={id:71,type:'Rect',flags:1,matrix:rotation.clone().multiply(wall).toArray(),material:72};
+    objects[72]={id:72,type:'Material',color:[255,0,0]};objects[1].children.push(70,71);
+    const eye=v.camera.position.clone().set(0,-300,120).applyMatrix4(rotation);
+    v.views.delete(1);v.setRoom(1);v.setPose(eye.toArray(),Math.PI/5,0);
+  });
+  await expect.poll(()=>page.evaluate(()=>{
+    const v=(window as any).viewer,mirror=[...v.mirrors].find((m:any)=>m.parent?.parent===v.root) as any;
+    const pixel=new Uint16Array(4);v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),64,450,1,1,pixel);return Array.from(pixel);
+  })).toEqual([15360,0,0,15360]);
+});
+
+test('native self-connected mirrored portals reflect and cannot teleport the player', async ({page}) => {
+  await fixture(page,{portal:true});
+  await page.evaluate(()=>{
+    const v=(window as any).viewer,objects=v.data.graph.objects;
+    objects[20].flags|=4;objects[20].farPortal=20;objects[20].farRoom='Fixture';objects[1].sky=0x00ff00;
+    v.views.delete(1);v.setRoom(1);v.setPose([0,-300,120],0,0);
+  });
+  expect(await page.evaluate(()=>{const v=(window as any).viewer;return {mirrors:v.mirrors.size,portals:v.getPortals().length};})).toEqual({mirrors:1,portals:0});
+  await expect.poll(()=>page.evaluate(()=>{
+    const v=(window as any).viewer,mirror=[...v.mirrors][0] as any;
+    const pixel=new Uint16Array(4);v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),64,450,1,1,pixel);return Array.from(pixel);
+  })).toEqual([0,15360,0,15360]);
+  expect(await page.evaluate(()=>{
+    const v=(window as any).viewer,mirror=[...v.mirrors][0] as any,pixel=new Uint16Array(4);
+    v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),256,256,1,1,pixel);
+    return {avatarInReflection:pixel[0]>0,visible:v.selfRoot.visible,opacity:v.selfRoot.children[0].material.opacity};
+  })).toEqual({avatarInReflection:true,visible:false,opacity:0});
+  await page.evaluate(()=>(window as any).viewer.setKey('KeyW',true));await page.waitForTimeout(1000);
+  await page.evaluate(()=>(window as any).viewer.stopMovement());
+  expect(await page.evaluate(()=>(window as any).viewer.currentRoomId)).toBe(1);
+});
+
+test('a reflection includes a portal behind the player and restores portal materials', async ({page}) => {
+  await fixture(page,{portal:true});
+  await page.evaluate(()=>{
+    const v=(window as any).viewer,o=v.data.graph.objects;
+    o[1].sky=0xff0000;o[40].sky=0x0000ff;
+    o[20].matrix=[-2000,0,0,0,0,-1,0,0,0,0,1000,0,1000,-600,0,1];
+    o[70]={id:70,type:'Mirror',flags:3,matrix:[400,0,0,0,0,1,0,0,0,0,300,0,-200,0,0,1]};
+    o[1].children.push(70);v.views.clear();v.setRoom(1);v.setPose([0,-300,120],0,0);
+  });
+  await expect.poll(()=>page.evaluate(()=>{
+    const v=(window as any).viewer,mirror=[...v.mirrors].find((m:any)=>m.parent?.parent===v.root) as any,pixel=new Uint16Array(4);
+    v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),64,400,1,1,pixel);return Array.from(pixel);
+  })).toEqual([0,0,15360,15360]);
+  expect(await page.evaluate(()=>{const v=(window as any).viewer;return {target:v.renderer.getRenderTarget(),planes:v.renderer.clippingPlanes.length};})).toEqual({target:null,planes:0});
+});
+
+test('a native mirror seen through a portal updates with the destination background',async({page})=>{
+  await fixture(page,{portal:true});
+  await page.evaluate(()=>{
+    const v=(window as any).viewer,o=v.data.graph.objects;
+    o[1].sky=0x0000ff;o[40].sky=0x00ff00;
+    o[70]={id:70,type:'Portal',farPortal:70,farRoom:'Other',flags:7,matrix:[-1000,0,0,0,0,-1,0,0,0,0,500,0,500,-200,0,1]};
+    o[40].children.push(70);v.views.clear();v.setRoom(1);v.setPose([0,-300,120],0,0);
+  });
+  await expect.poll(()=>page.evaluate(()=>{
+    const v=(window as any).viewer,mirror=[...v.mirrors][0] as any;
+    if(!mirror)return [];
+    const pixel=new Uint16Array(4);v.renderer.readRenderTargetPixels(mirror.getRenderTarget(),64,450,1,1,pixel);return Array.from(pixel);
+  })).toEqual([0,15360,0,15360]);
+  await expect.poll(()=>page.evaluate(()=>{
+    const v=(window as any).viewer,target=v.portalTargets.get('20');if(!target)return [];
+    const pixel=new Uint8Array(4);v.renderer.readRenderTargetPixels(target,Math.floor(target.width/2),Math.floor(target.height/2),1,1,pixel);return Array.from(pixel);
+  })).toEqual([0,255,0,255]);
+});
+
+test('reflection restores an offscreen viewport at high device pixel ratio',async({page})=>{
+  await fixture(page);
+  const state=await page.evaluate(()=>{
+    const v=(window as any).viewer,o=v.data.graph.objects;
+    o[70]={id:70,type:'Mirror',flags:3,matrix:[400,0,0,0,0,1,0,0,0,0,300,0,-200,0,0,1]};
+    o[1].children.push(70);v.views.delete(1);v.setRoom(1);v.setPose([0,-300,120],0,0);
+    const mirror=[...v.mirrors][0] as any,target=new (mirror.getRenderTarget().constructor)(320,180);
+    v.renderer.setPixelRatio(2);v.renderer.setRenderTarget(target);
+    const vector=()=>({copy:(p:any)=>[p.x,p.y,p.z,p.w]});
+    const before=v.renderer.getCurrentViewport(vector());
+    mirror.onBeforeRender(v.renderer,v.scene,v.viewCamera);
+    const after=v.renderer.getCurrentViewport(vector());
+    const targetRestored=v.renderer.getRenderTarget()===target;
+    v.renderer.setRenderTarget(null);v.renderer.setPixelRatio(1);target.dispose();
+    return {before,after,targetRestored};
+  });
+  expect(state).toEqual({before:[0,0,320,180],after:[0,0,320,180],targetRestored:true});
+});
+
+test('bitmap avatars render their head above their feet with native world UVs',async({page})=>{
+  await fixture(page);
+  await page.evaluate(()=>{const v=(window as any).viewer;v.setCameraMode('third');v.setThirdPersonDistance(400);});
+  const pixels=await page.evaluate(async()=>{
+    const v=(window as any).viewer,sprite=v.selfRoot.children[0];
+    v.renderer.clear();v.renderer.render(v.scene,v.viewCamera);
+    const image=new Image();image.src=v.renderer.domElement.toDataURL();await image.decode();
+    const canvas=document.createElement('canvas');canvas.width=image.width;canvas.height=image.height;
+    const ctx=canvas.getContext('2d')!;ctx.drawImage(image,0,0);
+    const up=v.camera.position.clone().setFromMatrixColumn(v.viewCamera.matrixWorld,1);
+    return [.3,-.3].map(offset=>{
+      const point=sprite.getWorldPosition(v.camera.position.clone()).addScaledVector(up,sprite.scale.y*offset).project(v.viewCamera);
+      return Array.from(ctx.getImageData(Math.round((point.x+1)*image.width/2),Math.round((1-point.y)*image.height/2),1,1).data);
+    });
+  });
+  expect(pixels[0][0]).toBeGreaterThan(200);expect(pixels[0][1]).toBeGreaterThan(150);expect(pixels[0][2]).toBeLessThan(100);
+  expect(pixels[1][2]).toBeGreaterThan(200);expect(pixels[1][0]).toBeLessThan(80);
+});
+
+test('an authored spawn outside its floor is repaired without changing source coordinates',async({page})=>{
+  await fixture(page);
+  const state=await page.evaluate(()=>{
+    const v=(window as any).viewer;v.data.graph.objects[10].xyz=[4000,4000,120];v.resetCamera();
+    return {position:v.getPose().position,source:v.data.graph.objects[10].xyz,adjusted:v.host.dataset.spawnAdjusted};
+  });
+  expect(Math.abs(state.position[0])).toBeLessThan(1000);expect(Math.abs(state.position[1])).toBeLessThan(1000);
+  expect(state.position[2]).toBeCloseTo(120);expect(state.source).toEqual([4000,4000,120]);expect(state.adjusted).toBe('true');
 });
 
 test('third person shows the selected original billboard without moving the logical player', async ({page}) => {

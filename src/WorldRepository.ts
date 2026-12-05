@@ -26,6 +26,7 @@ export class WorldRepository {
       if (this.abort.signal.aborted) return;
       Object.assign(this.data.graph.objects, packet.graph.objects);
       Object.assign(this.data.models, packet.models);
+      Object.assign(this.data.textureAnimations ??= {}, packet.textureAnimations ?? {});
       world.report = packet.report;
       this.data.audioTracks ??= [];
       for (const track of packet.audioTracks ?? []) if (!this.data.audioTracks.some(t => t.id === track.id)) this.data.audioTracks.push(track);

@@ -148,9 +148,8 @@ def export_avatars(importer, manifest):
         importer.names[logical.lower()] = path
 
     def texture(name, frame):
-        # Avatar frame numbers in the original code are one-based; MOV side
-        # selectors in the texture decoder are zero-based.
-        return importer.texture(f'{name}{max(0, frame - 1)}s*.mov' if frame else name + '.cmp', 'worldplayer.exe/avatars')
+        # Avatar material codes are 1-based, embedded movie indices 0-based.
+        return importer.texture(name + '.mov', 'worldplayer.exe/avatars', frame - 1) if frame else importer.texture(name + '.cmp', 'worldplayer.exe/avatars')
 
     existing = [a for a in manifest.get('avatars', []) if a.get('kind') != 'skeletal']
     for name, path in sorted(aliases.items()):
@@ -178,11 +177,15 @@ def export_avatars(importer, manifest):
             report['models'] += 1
         except (ValueError, KeyError) as exc:
             report['issues'].append({'source': path, 'detail': str(exc)})
-    # penguinm.mov stores the upper/lower 128px tiles, not two temporal frames.
-    # The former first-frame export cropped the avatar at its chest.
-    penguin = next((a for a in existing if a['id'] == 'penguin'), None)
-    if penguin:
-        url = importer.texture('penguinm2v*.mov', 'worldplayer.exe/AvatarGallery/tex')
+    # All six original bitmap avatars store upper/lower 128px tiles, not
+    # temporal frames. Preserve each complete silhouette (and original shadow).
+    bitmap_sources = {'penguin':'penguinm','pengo':'pengom','bear':'bearm',
+                      'bigfoot':'bigfootm','bird':'birdiem','boxman':'boxmanm'}
+    for avatar in existing:
+        source = bitmap_sources.get(avatar['id'])
+        if not source:
+            continue
+        url = importer.texture(source + '2v*.mov', 'worldplayer.exe/AvatarGallery/tex')
         if url:
             with Image.open(importer.output / url.removeprefix('/imported/')) as source:
                 image = source.convert('RGBA')
@@ -191,8 +194,9 @@ def export_avatars(importer, manifest):
                 bounds = image.getbbox()
                 if bounds:
                     image = image.crop(bounds)
-                image.save(importer.output / 'textures/avatar-penguin-full.png')
-                penguin.update(url='/imported/textures/avatar-penguin-full.png', aspect=image.width/image.height)
+                filename = f"textures/avatar-{avatar['id']}-full.png"
+                image.save(importer.output / filename)
+                avatar.update(url='/imported/' + filename, aspect=image.width/image.height)
     manifest['avatars'] = existing
     clips = []
     for path in sorted(p for p in set(importer.names.values()) if p.endswith('.seq')):

@@ -17,6 +17,7 @@ def main():
     parser.add_argument('--world', default='GroundZero/groundzero.world')
     parser.add_argument('--all-worlds', action='store_true', help='All worlds are already imported by default')
     parser.add_argument('--avatars-only', action='store_true')
+    parser.add_argument('--cache-only', action='store_true', help='Prepare a verified snapshot in the Docker cache without publishing to the bind mount')
     args = parser.parse_args()
     cache = Path('/cache')
     cache.mkdir(exist_ok=True)
@@ -38,6 +39,9 @@ def main():
         import_catalog(Importer(archive, output), args.world)
     snapshot = json.loads(subprocess.check_output([sys.executable, 'tools/stage_import.py', '--directory', str(output)], text=True))
     output = Path(snapshot['stage'])
+    if args.cache_only:
+        print(json.dumps(snapshot), flush=True)
+        return
     destination = Path('public/imported')
     destination.mkdir(parents=True, exist_ok=True)
     existing = {str((Path(root) / name).relative_to(destination))

@@ -18,6 +18,7 @@ from persister import Persister
 from rwx import convert_rwx
 from rwg import convert_rwg
 from lzh2 import sequential_lzh2
+from legacy_media import decode_media, assemble_frames
 from catalog import resolve_world, namespace_graph
 
 ROOT = "worldplayer.exe/"
@@ -51,9 +52,11 @@ class Importer:
         self.mounted = set()
         self.output = output
         self.texture_cache, self.model_cache = {}, {}
+        self.media_cache, self.texture_animations = {}, {}
         self.audio_cache = {}
         self.decoded_textures = {}
         self.world_textures = set()
+        self.world_media = {}
         self.issues = []
         (output / "textures").mkdir(parents=True, exist_ok=True)
         (output / "ui").mkdir(exist_ok=True)
@@ -145,75 +148,145 @@ class Importer:
     def issue(self, kind, source, detail):
         self.issues.append({"kind": kind, "source": source, "detail": str(detail)[:800]})
 
-    def texture(self, name, base):
-        if not name:
-            return None
-        key = (base, name)
-        if key in self.texture_cache:
-            if self.texture_cache[key]:
-                self.world_textures.add(self.texture_cache[key])
-            return self.texture_cache[key]
-        self.texture_cache[key] = None
+    def media(self, name, base):
+        """Return every decoded image; the scene consumer decides its meaning."""
         selector = re.search(r"((?:\d+[shv]\*)+)(\.[^.]+)$", name)
         options = dict((axis, int(n)) for n, axis in re.findall(r"(\d+)([shv])\*", selector[1])) if selector else {}
-        actual_name = name[:selector.start()] + selector[2] if selector else name
-        path = self.resolve(actual_name, base)
-        if selector and path is None:
-            # f22v*.mov can mean file f2.mov with a 2-row selector, not f.mov
-            # with 22 rows. Resolve the ambiguity against actual archive members.
-            for start in range(selector.start() + 1, selector.end()):
+        actual = name[:selector.start()] + selector[2] if selector else name
+        def find_media(actual, selection):
+            found = self.resolve(actual,base)
+            if found:
+                return found
+            if actual.lower().endswith('.cmp') and (selection.get('h',1)>1 or selection.get('v',1)>1):
+                stem=posixpath.splitext(actual)[0]
+                rows,cols=selection.get('v',1),selection.get('h',1)
+                if 1<=rows<=16 and 1<=cols<=16:
+                    tiles=[self.resolve(f'{stem}{row}{col}.cmp',base) for row in range(rows,0,-1) for col in range(1,cols+1)]
+                    if all(tiles):
+                        return tiles[0][:-len(f'{rows}1.cmp')]+'.cmp'
+            return None
+        path = find_media(actual,options)
+        if selector:
+            # Native selectors follow a basename which may itself end in digits
+            # (sky1 + 2h*2v*). Prefer the longest real basename even if sky.mov
+            # also exists; a greedy numeric regex otherwise steals its digits.
+            for start in reversed(range(selector.start() + 1, selector.end())):
                 candidate = re.fullmatch(r'((?:\d+[shv]\*)+)(\.[^.]+)', name[start:])
                 if candidate:
                     candidate_options = dict((axis, int(n)) for n, axis in re.findall(r'(\d+)([shv])\*', candidate[1]))
-                    found = self.resolve(name[:start] + candidate[2], base)
+                    found = find_media(name[:start] + candidate[2], candidate_options)
                     if found and all(1 <= candidate_options.get(axis, 1) <= 16 for axis in ('h', 'v')):
                         path, options = found, candidate_options
                         break
         if path is None:
-            self.issue("missing-texture", name, base)
+            self.issue('missing-texture', name, base)
             return None
+        key = (path, tuple(sorted(options.items())))
+        if key in self.media_cache:
+            if self.media_cache[key]:
+                self.world_media[key] = self.media_cache[key]
+            return self.media_cache[key]
+        self.media_cache[key] = None
         try:
-            data = self.read(path)
-            digest = hashlib.sha256(data + json.dumps(options, sort_keys=True).encode()).hexdigest()[:20]
-            filename = f"textures/{digest}.png"
-            if (self.output / filename).exists():
-                pass
-            elif data[:4] in (b"LzH2", b"LzH3", b"KAMv"):
-                with tempfile.TemporaryDirectory() as directory:
-                    src = Path(directory) / "input.cmp"
-                    dest = Path(directory) / "frame%03d.bmp"
-                    src.write_bytes(sequential_lzh2(data))
-                    result = subprocess.run(["na_game_tool", str(src), str(dest)],
-                                            capture_output=True, timeout=20)
-                    frames = sorted(Path(directory).glob("frame*.bmp"))
-                    if result.returncode or not frames or not frames[0].exists():
-                        raise ValueError((result.stdout + result.stderr).decode(errors="replace"))
-                    image = Image.open(frames[0]).convert("RGBA")
-                    if selector:
-                        cols, rows, side = options.get("h", 1), options.get("v", 1), options.get("s", 0)
-                        if not 1 <= cols <= 16 or not 1 <= rows <= 16:
-                            raise ValueError("Invalid texture tile dimensions")
-                        offset = side * cols * rows
-                        if len(frames) < offset + cols * rows:
-                            raise ValueError(f"Not enough MOV tiles: {len(frames)}")
-                        tile_width, tile_height = image.size
-                        canvas = Image.new("RGBA", (cols * tile_width, rows * tile_height))
-                        for i, frame in enumerate(frames[offset:offset + cols * rows]):
-                            with Image.open(frame) as tile:
-                                canvas.paste(tile.convert("RGBA"), ((i % cols) * tile_width, (i // cols) * tile_height))
-                        image = canvas
-                    image.save(self.output / filename)
-                if path.lower().endswith(".mov") and not selector:
-                    self.issue("animation", path, "Only the first frame is displayed")
+            tiled = path.lower().endswith('.cmp') and (options.get('h',1) > 1 or options.get('v',1) > 1)
+            if tiled:
+                stem = posixpath.splitext(path)[0]
+                members = [self.names.get(f'{stem}{row}{col}.cmp'.lower())
+                           for row in range(options.get('v',1),0,-1) for col in range(1,options.get('h',1)+1)]
+                if all(members):
+                    tiles = [self.decode_asset(member)['frames'][0] for member in members]
+                    frames = assemble_frames({'frames':tiles},options,self.output)
+                    decoded = {'format':'CMP tiles','timed':False,'durations':[0],'loop':0}
+                else:
+                    # Preserve the actual low-resolution base when the archive
+                    # omits its high-resolution pieces. Report that fallback.
+                    decoded = self.decode_asset(path)
+                    frames = decoded['frames'][:1]
+                    self.issue('texture-resolution',name,'High-resolution CMP tiles absent; original base image retained')
             else:
-                with Image.open(io.BytesIO(data)) as image:
-                    image.convert("RGBA").save(self.output / filename)
-            self.texture_cache[key] = "/imported/" + filename
-        except (ValueError, OSError, subprocess.TimeoutExpired) as exc:
-            self.issue("texture-decode", path, exc)
-        if self.texture_cache[key]:
-            self.world_textures.add(self.texture_cache[key])
-        return self.texture_cache[key]
+                decoded = self.decode_asset(path)
+                frames = assemble_frames(decoded, options, self.output)
+            result = {**decoded, 'frames': frames, 'options': options, 'source': path}
+            if decoded['timed'] and len(frames) > 1:
+                self.texture_animations[frames[0]] = {k:result[k] for k in ('frames','durations','loop','format')}
+            self.media_cache[key] = result
+            self.world_media[key] = result
+            return result
+        except (ValueError, OSError, subprocess.SubprocessError) as exc:
+            self.issue('texture-decode', path, exc)
+            return None
+
+    def decode_asset(self, path):
+        data = self.read(path)
+        try:
+            return decode_media(data, self.output)
+        except (ValueError,OSError,subprocess.SubprocessError) as original:
+            # One archive sky CMP suffered text-mode CRLF conversion. Recover
+            # only from an unambiguous archived binary with identical bytes
+            # after that loss transformation (or a strictly truncated suffix).
+            if len(data) < 1024:
+                raise
+            copies = {}
+            for candidate in set(self.names.values()):
+                if candidate != path and posixpath.basename(candidate).lower() == posixpath.basename(path).lower():
+                    other = self.read(candidate)
+                    if len(data) < len(other) <= len(data)+16 and (other.startswith(data) or other.replace(b'\r\n',b'\n') == data):
+                        copies[other] = candidate
+            if len(copies) != 1:
+                raise original
+            recovered,source = next(iter(copies.items()))
+            result = decode_media(recovered,self.output)
+            self.issue('texture-recovered',path,f'Unambiguous archived binary copy repaired byte loss: {source}')
+            return result
+
+    def texture(self, name, base, frame=None):
+        if not name:
+            return None
+        key = (base, name, frame)
+        if key not in self.texture_cache:
+            self.texture_cache[key] = None
+            media = self.media(name, base)
+            if media:
+                # Native side selectors are 1-based; embedded movieFrame is 0-based.
+                selected = frame if frame is not None else media['options'].get('s', 1) - 1
+                if 0 <= selected < len(media['frames']):
+                    self.texture_cache[key] = media['frames'][selected]
+                else:
+                    self.issue('texture-frame', name, f'Frame {selected} outside {len(media["frames"])} decoded images')
+        url = self.texture_cache[key]
+        if url:
+            self.world_textures.add(url)
+        return url
+
+    def hologram(self, name, base):
+        media = self.media(name, base)
+        if not media:
+            return []
+        count = media['options'].get('s', len(media['frames']))
+        if count < 1 or count > len(media['frames']):
+            self.issue('texture-frame', name, f'{count} sides requested but {len(media["frames"])} decoded')
+            return []
+        frames = media['frames'][:count]
+        if media['timed']:
+            self.world_textures.update(media['frames'])
+            return frames[:1]  # GIF timing is handled by the material player.
+        # Billboard sources carry an edge matte. Preserve their original canvas
+        # and pivot while removing only connected corner background pixels.
+        cutouts = []
+        for url in frames:
+            relative = url.removeprefix('/imported/')
+            target = self.output / (relative[:-4] + '-cutout.png')
+            if not target.exists():
+                with Image.open(self.output / relative) as original:
+                    image = original.convert('RGBA')
+                for corner in [(0,0),(image.width-1,0)]:
+                    ImageDraw.floodfill(image,corner,(0,0,0,0),thresh=0)
+                image.save(target)
+            cutouts.append('/imported/textures/' + target.name)
+        frames = cutouts
+        self.world_textures.update(frames)
+        return frames
+
 
     def model(self, name, base):
         key = (base, name)
@@ -243,6 +316,7 @@ class Importer:
 
     def compile_world(self, world):
         self.world_textures = set()
+        self.world_media = {}
         path = ROOT + world
         data = self.read(path)
         graph = Persister(data).parse()
@@ -259,15 +333,18 @@ class Importer:
                 movie = objects.get(embedded.get('movieRef') or obj.get('movieRef'), {})
                 texture = texture or movie.get('movie')
                 if texture:
-                    obj["textureUrl"] = self.texture(texture, base)
+                    obj["textureUrl"] = self.texture(texture, base, embedded.get('movieFrame', obj.get('movieFrame')))
             if obj["type"] in ("Shape", "PosableShape", "SubclumpShape", "VehicleShape") and obj.get("url"):
                 if obj["url"] not in models:
                     models[obj["url"]] = self.model(obj["url"], base)
             if obj["type"] in ("AnimateAction", "AnimatingDoor"):
                 obj["frameUrls"] = [url for name in (obj.get("frames") or "").split()
                                     if (url := self.texture(name.lstrip('/'), base))]
-            if obj['type'] == 'Hologram' and obj.get('movie'):
-                obj['textureUrl'] = self.texture(obj['movie'], base)
+            if obj['type'] == 'Hologram':
+                movie = obj.get('movie') or objects.get(obj.get('embeddedMovie'), {}).get('movie')
+                if movie:
+                    obj['sideUrls'] = self.hologram(movie, base)
+                    obj['textureUrl'] = next(iter(obj['sideUrls']), None)
             if obj['type'] == 'Sound' and obj.get('sound'):
                 obj['audioUrl'] = self.audio(obj['sound'], base)
             if obj['type'] == 'AnimatingDoor':
@@ -280,6 +357,10 @@ class Importer:
                 self.issue('native-effect', world, f'{obj["type"]}: static surface is preserved; native video is not reproduced')
             if not normalize_transform(obj):
                 self.issue('damaged-transform', world, f'Object {obj["id"]} ({obj["type"]}) has a non-finite transform and is hidden')
+        for obj in objects.values():
+            if obj['type'] == 'Hologram' and obj.get('images'):
+                obj['sideUrls'] = [objects[ref]['textureUrl'] for ref in obj['images'] if objects.get(ref, {}).get('textureUrl')]
+                obj['textureUrl'] = next(iter(obj['sideUrls']), None)
         rooms = [o for o in objects.values() if o["type"] in ("Room", "WrStaircase", "WrRamp", "Stair")]
         world_obj = objects[graph["root"]]
         avatars = []
@@ -329,9 +410,12 @@ class Importer:
             "modelsConverted": sum(v is not None for v in models.values()),
             "modelCount": len(models),
             "emptyModels": sum(v is not None and not any(b['positions'] for b in v['batches']) for v in models.values()),
+            'media': {'resources':len(self.world_media), 'decodedFrames':sum(len(m['frames']) for m in self.world_media.values()),
+                      'timedResources':sum(m['timed'] for m in self.world_media.values()),
+                      'directionalHolograms':sum(len(o.get('sideUrls', [])) > 1 for o in objects.values())},
             "limitations": ["Independent local room server; no original servers are contacted",
                             "Only a documented subset of original actions is interpreted",
-                            "MOV textures display their first frame; AnimateAction frame lists are exported",
+                            "MOV frames, tiles and hologram directions are decoded separately; action timing is preserved",
                             "RWG texture bindings and native video remain incomplete; see per-world issues"],
             "issues": self.issues[issue_start:],
         }
@@ -344,7 +428,8 @@ class Importer:
                     break
         manifest = {"name": world_obj.get("name"), "defaultRoom": world_obj.get("defaultRoom"),
                     "rooms": [{"id": r["id"], "name": r["name"]} for r in rooms],
-                    "graph": graph, "models": models, "avatars": avatars, "report": report, 'audioTracks': tracks}
+                    "graph": graph, "models": models, "avatars": avatars, "report": report, 'audioTracks': tracks,
+                    'textureAnimations': {url:animation for url,animation in self.texture_animations.items() if url in self.world_textures}}
         report['issues'] = self.issues[issue_start:]
         return manifest
 

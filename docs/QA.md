@@ -263,3 +263,49 @@ of every room or a side-by-side comparison against the native client.
 
 This release intentionally does not certify complete native physics, all MOV
 layouts, all original actions, recursive mirrors, or pixel-identical rendering.
+
+## v0.8 — automated checks
+
+- 40 Python tests passed in the importer Docker image. Fixtures cover original
+  LzH2 frames, a real LzH2 movie multiplexed into LzH3, BMP/PNG conversion,
+  multipart CMP rows, selectors, embedded frame indices, GIF looping/cache,
+  FLI/FLC palette pixels and delays, and exact archive-copy recovery.
+- The full Playwright suite passed: 79 tests. A subsequent minimap correction
+  passed all 7 client-tools checks, including the added environment/mirror case.
+- All six bitmap avatars retain both original tiles and correct aspect ratios;
+  the five remaining cropped sprites were exported with complete silhouettes.
+  The final export passed 3 additional original-model, wardrobe and profile UI checks.
+- Reflection regressions read actual GPU pixels for scaled/sheared mirrors,
+  several simultaneous mirrors, sky backgrounds, first-person avatar reflection,
+  portals inside mirrors and mirrors inside portals. A high-DPI offscreen pass
+  checks physical viewport restoration. An asymmetric sprite verifies head/feet
+  orientation; invalid-spawn repair preserves the archived coordinates.
+- TypeScript checks and the 46-module Vite production build passed. The bundled
+  production application passed a separate browser smoke test for rendering,
+  generated resources, WebSocket connectivity and repaired room navigation.
+
+## v0.8 — archive integrity
+
+- Published catalogue: 594 worlds, 4,903 rooms, 336,176 objects, 12,181 referenced
+  local assets. No missing generated assets, room namespace collisions or broken
+  room references. All six skeletal avatars and 56 SEQ resources remain available.
+- World packets reference 24,908 decoded frames/tile groups and 2,237 directional
+  holograms. These sums include resources reused across different world packets.
+- The only remaining texture-decode failures are two empty original files:
+  `talent_world/tex/floor_2ndfbsh.cmp` and `talent_world/tex/jack_in_the_pulpit.mov`.
+  Other missing source references and unsupported RWG bindings remain reported.
+- Reports: `artifacts/import-integrity-v08.json` and
+  `artifacts/published-integrity-v08.json`.
+
+## v0.8 — browser and visual review
+
+- All 594 world defaults opened and were captured with zero failed visits,
+  JavaScript page errors or HTTP failures for generated imported resources.
+  Evidence: `artifacts/world-audit/results.json` and 20 contact sheets.
+- Inspected original Reception, ChatHall, MountBlue/MENS1 and ReceptionView1
+  reflections; desktop and 390×844 mobile/drawer screenshots have no page overflow.
+  Evidence: `artifacts/player-v08/` and `artifacts/production-v08.png`.
+- Representative contact sheets 01, 04, 08, 12, 16 and 20 were reviewed.
+  MGM-BR/texas fragments still contain incomplete geometry, untextured models
+  and fallback colours. Opening every default room does not certify visual
+  parity or inspect all 4,903 rooms. See RELEASE-v0.8 for remaining engine limits.
