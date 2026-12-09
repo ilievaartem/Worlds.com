@@ -72,3 +72,8 @@ dialog { color:#111; background:#c0c0c0; border-color:#ddd; }.dialog-title { bac
  .menubar { display:grid; grid-template-columns:1fr 1fr; }.menubar button { min-height:27px; font-size:10px; padding:2px; }.menubar button::after { display:none; }
  .room-list { flex:1 0 60px; }.online-users { flex:1 0 40px; }
 }
+.account-panel label { display:grid; gap:5px; margin:12px 0; }
+.account-panel input,.account-panel textarea { min-height:36px; width:100%; font:14px Tahoma,sans-serif; padding:6px; background:white; color:#111; border:2px inset #ccc; }
+.account-panel textarea { min-height:90px; resize:vertical; }
+.account-panel button { min-height:32px; padding:4px 8px; margin:3px; border:2px outset #ddd; background:#ccc; color:#111; }
+.account-panel article { padding:10px; border-bottom:1px solid #aaa; }

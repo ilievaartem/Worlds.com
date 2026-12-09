@@ -15,22 +15,23 @@ export function httpController(service) {
   };
 }
 
-export function socketController(service, socket) {
+export function socketController(service, socket, authorize = async input => input) {
   let session = null;
   let count = 0, windowStart = Date.now();
-  socket.on('message', (raw, binary) => {
+  let queue=Promise.resolve(),pending=0;
+  socket.on('message', (raw, binary) => { if(++pending>80){socket.close(1008,'Queue limit');return;}queue=queue.then(async()=>{
     try {
       if (Date.now() - windowStart > 1000) { count = 0; windowStart = Date.now(); }
       if (++count > 40) throw new Error('Забагато запитів');
       if (binary) throw new Error('Потрібне JSON-повідомлення');
       const input = JSON.parse(raw.toString());
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Некоректне повідомлення');
-      if (input.type === 'join') session = service.join(socket, session, input);
+      if (input.type === 'join') { const safe=await authorize(input);if(socket.readyState===1) session = service.join(socket, session, safe); }
       else service.message(session, input);
     } catch (error) {
       if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'error', message: error.message }));
     }
-  });
+  }).finally(()=>{pending--;}); });
   socket.on('error', () => {});
   socket.on('close', () => service.leave(session));
 }

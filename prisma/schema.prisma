@@ -1,0 +1,66 @@
+generator client {
+ provider = "prisma-client-js"
+ binaryTargets = ["native", "debian-openssl-3.0.x"]
+}
+datasource db {
+ provider = "postgresql"
+ url = env("DATABASE_URL")
+}
+model User {
+ id String @id @default(uuid())
+ username String @unique
+ password String
+ name String
+ avatarId String @default("penguin")
+ outfit Json @default("{}")
+ bio String @default("")
+ role String @default("USER")
+ createdAt DateTime @default(now())
+ sessions Session[]
+ sentFriends Friendship[] @relation("sender")
+ receivedFriends Friendship[] @relation("recipient")
+ sentMail Mail[] @relation("from")
+ receivedMail Mail[] @relation("to")
+ grants RoomGrant[]
+}
+model Session {
+ token String @id
+ userId String
+ user User @relation(fields:[userId], references:[id], onDelete:Cascade)
+ expires DateTime
+ @@index([userId])
+}
+model Friendship {
+ id String @id @default(uuid())
+ senderId String
+ recipientId String
+ sender User @relation("sender",fields:[senderId],references:[id],onDelete:Cascade)
+ recipient User @relation("recipient",fields:[recipientId],references:[id],onDelete:Cascade)
+ accepted Boolean @default(false)
+ createdAt DateTime @default(now())
+ @@unique([senderId,recipientId])
+}
+model Mail {
+ id String @id @default(uuid())
+ senderId String
+ recipientId String
+ sender User @relation("from",fields:[senderId],references:[id],onDelete:Cascade)
+ recipient User @relation("to",fields:[recipientId],references:[id],onDelete:Cascade)
+ subject String
+ body String
+ readAt DateTime?
+ createdAt DateTime @default(now())
+ @@index([recipientId,createdAt])
+}
+model PrivateRoom {
+ roomId String @id
+ grants RoomGrant[]
+}
+model RoomGrant {
+ id String @id @default(uuid())
+ roomId String
+ userId String
+ room PrivateRoom @relation(fields:[roomId],references:[roomId],onDelete:Cascade)
+ user User @relation(fields:[userId],references:[id],onDelete:Cascade)
+ @@unique([roomId,userId])
+}

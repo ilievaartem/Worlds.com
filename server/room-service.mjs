@@ -59,7 +59,7 @@ export class RoomService {
     const avatarId = this.avatars.has(input.avatarId) ? input.avatarId : [...this.avatars][0];
     const outfit = this.outfit(avatarId,input.outfit);
     const session = current ?? { id: randomUUID(), socket, position: [0, 0, 0], yaw: 0, chatTimes: [] };
-    session.name = clean(input.name, 24) || `Гість-${session.id.slice(0, 4)}`;
+    session.name = clean(input.name, input.accountId?25:24) || `Гість-${session.id.slice(0, 4)}`;
     if (session.avatarId !== avatarId) { session.gesture = null; session.gestureUntil = 0; }
     session.avatarId = avatarId; session.outfit = outfit;
     session.roomId = room.id;
@@ -93,8 +93,9 @@ export class RoomService {
       if (input.type === 'action' && (input.to || input.toName)) throw new Error('Дія /me призначена загальному чату');
       let recipient = null;
       if (input.toName !== undefined) {
-        if (input.toName.trim().length > 24) throw new Error('Ім’я адресата задовге');
-        const requested = clean(input.toName, 24).normalize('NFKC').toLowerCase();
+        const limit=input.toName.startsWith('@')?25:24;
+        if (input.toName.trim().length > limit) throw new Error('Ім’я адресата задовге');
+        const requested = clean(input.toName, limit).normalize('NFKC').toLowerCase();
         if (!requested) throw new Error('Вкажіть ім’я адресата');
         const candidates = this.store.inRoom(session.roomId).filter(s => s.name.normalize('NFKC').toLowerCase() === requested);
         if (candidates.length > 1) throw new Error('Кілька гостей мають це ім’я. Оберіть адресата у списку учасників.');

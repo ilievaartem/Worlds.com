@@ -18,6 +18,26 @@ services:
       - .:/app
       - node_modules:/app/node_modules
     init: true
+    environment:
+      DATABASE_URL: postgresql://worlds:worlds_local@db:5432/worlds
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:5173}
+      COOKIE_SECURE: ${COOKIE_SECURE:-false}
+    depends_on:
+      db:
+        condition: service_healthy
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_USER: worlds
+      POSTGRES_PASSWORD: worlds_local
+      POSTGRES_DB: worlds
+    volumes:
+      - account_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U worlds"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
   importer:
     profiles: [tools]
     build:
@@ -45,6 +65,7 @@ services:
     depends_on: [web]
     command: ["npm", "run", "test:e2e"]
 volumes:
+  account_data:
   node_modules:
   import_cache:
     name: worlds-import-cache

@@ -9,7 +9,7 @@ export interface RoomDirectory {
   worlds: { id: string; name: string; roomCount: number; online: number }[];
 }
 
-export function useRoomConnection(roomId: number | null, name: string, avatarId: string, stats: ViewStats, outfit: AvatarOutfit = {}) {
+export function useRoomConnection(roomId: number | null, name: string, avatarId: string, stats: ViewStats, outfit: AvatarOutfit = {}, accountId='') {
   const [status, setStatus] = useState('Підключення…');
   const [players, setPlayers] = useState<ConnectedPlayer[]>([]);
   const [messages, setMessages] = useState<RoomChatMessage[]>([]);
@@ -84,7 +84,7 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
     };
     connect();
     return () => { closed = true; clearTimeout(reconnect); joinedRoom.current = null; socket.current?.close(); };
-  }, [enabled]);
+  }, [enabled,accountId]);
 
   useEffect(() => {
     if (displayedRoom.current !== roomId) {

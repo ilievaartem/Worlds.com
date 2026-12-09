@@ -309,3 +309,27 @@ layouts, all original actions, recursive mirrors, or pixel-identical rendering.
   MGM-BR/texas fragments still contain incomplete geometry, untextured models
   and fallback colours. Opening every default room does not certify visual
   parity or inspect all 4,903 rooms. See RELEASE-v0.8 for remaining engine limits.
+
+## v0.9 — accounts and social verification
+
+- Docker/Playwright: **14 passed** across accounts, room authorization,
+  classic desktop/mobile UI and existing room-social regressions.
+- Two isolated browser contexts register, send/accept a friend request,
+  exchange an internal letter, reload and mark it read. HTML-like text remains
+  plain text. Screenshot of the account dialog: `artifacts/accounts-ui.png`.
+- API checks cover duplicate accounts, wrong passwords, malformed Origin,
+  profile persistence after logout/login, private mail ownership and USER denial
+  for administrative access changes. An additional focused rerun passed after
+  adding concurrent reciprocal friend requests (one success, one conflict).
+- A separate real PostgreSQL/HTTP/WebSocket probe verified ADMIN grants,
+  private-room guest denial, permitted member identity and access revocation.
+  Its temporary accounts and private-room flag were removed afterwards.
+- WebSocket identity comes from the session cookie; forged client names are
+  replaced. Logout closes authenticated connections.
+- Frontend and server TypeScript checks passed. Vite production build passed
+  (existing Three.js chunk-size warning). Dependency audit: zero known
+  vulnerabilities in the installed dependency tree at verification time.
+- Account data uses PostgreSQL's named Docker volume. This does not migrate
+  historical Worlds.com accounts or persist ordinary room-chat history.
+  SMTP, password recovery, email verification, 2FA and moderation remain future
+  work. Room grants protect online presence/chat, not public imported assets.
