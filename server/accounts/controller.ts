@@ -8,6 +8,7 @@ export function accountController(accounts:AccountService,world:any,revoke:(id:s
   res.setHeader('Content-Type','application/json; charset=utf-8');res.setHeader('Cache-Control','no-store');
   try{
    const allowed:Record<string,string[]>={'/register':['POST'],'/login':['POST'],'/logout':['POST'],'/me':['GET','PATCH'],'/friends':['GET','POST'],'/mail':['GET','POST'],'/access':['POST'],'/room-access':['GET']};
+   allowed['/online-friends']=['GET'];
    const methods=allowed[path]??(path.startsWith('/friends/')?['PATCH','DELETE']:path.startsWith('/mail/')?['PATCH']:[]);
    if(!methods.includes(method))throw new HttpError(405,'Метод не дозволений');
    if(method!=='GET'){
@@ -19,7 +20,8 @@ export function accountController(accounts:AccountService,world:any,revoke:(id:s
     const rate=attempts.get(key);const current=rate&&rate.until>Date.now()?rate:{count:0,until:Date.now()+60000};
     if(++current.count>(key.endsWith(':auth')?30:120))throw new HttpError(429,'Забагато запитів. Спробуйте за хвилину');attempts.set(key,current);
    }
-   let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>12000)throw new HttpError(413,'Запит завеликий');}
+   req.setEncoding('utf8');
+   let raw='';for await(const chunk of req){raw+=chunk;if(Buffer.byteLength(raw)>24000)throw new HttpError(413,'Запит завеликий');}
    let input:any={};try{input=raw?JSON.parse(raw):{};}catch{throw new HttpError(400,'Некоректний JSON');}
    if(!input||typeof input!=='object'||Array.isArray(input))throw new HttpError(400,'Потрібен об’єкт');
    const session=await accounts.current(req.headers.cookie);let body:any;
@@ -31,13 +33,15 @@ export function accountController(accounts:AccountService,world:any,revoke:(id:s
    }else if(path==='/me'){
     if(method==='GET')body=await accounts.me(session);
     else {body=await accounts.profile(accounts.require(session),input,world);revoke(session!.userId);}
+   }else if(path==='/online-friends'){
+    body=await accounts.onlineFriends(accounts.require(session),world.store.sessions.values());
    }else if(path==='/room-access'){
     const roomId=Number(url.searchParams.get('roomId'));
     if(!world.rooms.some((r:any)=>r.id===roomId))throw new HttpError(404,'Невідома кімната');
     body={allowed:await accounts.canEnter(session?.user,roomId)};
    }else if(path==='/access'){
     if(!world.rooms.some((r:any)=>String(r.id)===String(input.roomId)))throw new HttpError(400,'Невідома кімната');
-    body=await accounts.access(accounts.require(session),input);revoke('*');
+    body=await accounts.access(accounts.require(session),input);revoke('room:'+input.roomId);
    }else body=await accounts.social(accounts.require(session),method,path,input);
    res.end(JSON.stringify(body));
   }catch(e:any){res.statusCode=e instanceof HttpError?e.status:500;res.end(JSON.stringify({error:e instanceof HttpError?e.message:'Помилка сервера'}));if(!(e instanceof HttpError))console.error(e);}

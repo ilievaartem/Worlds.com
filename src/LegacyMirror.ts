@@ -30,6 +30,9 @@ export class LegacyMirror extends Reflector {
       virtual.lookAt(reflectPoint(look));
       virtual.near = camera.near; virtual.far = camera.far;
       virtual.projectionMatrix.copy(camera.projectionMatrix);
+      virtual.projectionMatrixInverse.copy(virtual.projectionMatrix).invert();
+      virtual.aspect = camera.aspect;
+      virtual.fov = camera.fov;
       virtual.updateMatrixWorld(true);
       const uniforms = (this.material as THREE.ShaderMaterial).uniforms;
       uniforms.textureMatrix.value.set(.5,0,0,.5, 0,.5,0,.5, 0,0,.5,.5, 0,0,0,1)
@@ -61,7 +64,9 @@ export class LegacyMirror extends Reflector {
         const clip = new THREE.Vector4(plane.normal.x,plane.normal.y,plane.normal.z,plane.constant);
         const p = virtual.projectionMatrix.elements;
         const q = new THREE.Vector4((Math.sign(clip.x)+p[8])/p[0],(Math.sign(clip.y)+p[9])/p[5],-1,(1+p[10])/p[14]);
-        clip.multiplyScalar(2 / clip.dot(q));
+        const denominator = clip.dot(q);
+        if (!Number.isFinite(denominator) || Math.abs(denominator)<1e-7) return;
+        clip.multiplyScalar(2 / denominator);
         p[2]=clip.x; p[6]=clip.y; p[10]=clip.z+1-.003; p[14]=clip.w;
         virtual.projectionMatrixInverse.copy(virtual.projectionMatrix).invert();
         this.pass.self.visible = true;

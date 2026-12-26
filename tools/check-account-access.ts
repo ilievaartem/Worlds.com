@@ -17,6 +17,8 @@ try{
  const rooms=await(await fetch(base+'/api/rooms')).json() as any;
  roomId=rooms.rooms.findLast((r:any)=>!occupied.has(String(r.id))).id;
  assert.equal((await call('/access','POST',{roomId,private:true},member.cookie)).status,403);
+ assert.equal((await call('/access','POST',{roomId,username:'missing_'+suffix,allow:true},admin.cookie)).status,404);
+ assert.equal((await call('/room-access?roomId='+roomId)).body.allowed,true);
  assert.equal((await call('/access','POST',{roomId,private:true},admin.cookie)).status,200);
  assert.equal((await call('/room-access?roomId='+roomId)).body.allowed,false);
  assert.equal((await call('/room-access?roomId='+roomId,'GET',undefined,member.cookie)).body.allowed,false);

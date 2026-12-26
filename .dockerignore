@@ -1,5 +1,7 @@
 node_modules
 dist
+client/.next
+client/out
 tools/.cache
 artifacts
 test-results

@@ -1,6 +1,9 @@
 # Installed dependencies and generated builds; commit package-lock.json.
 node_modules/
 dist/
+client/.next/
+client/out/
+client/next-env.d.ts
 build/
 *.tsbuildinfo
 .vite/

@@ -1,0 +1,78 @@
+import {test,expect} from '@playwright/test';
+
+test('change editions in place, move, persist, use mobile drawer and return to classic', async ({page})=>{
+  test.setTimeout(120000);
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('response',r=>{if(r.url().includes('/imported/')&&r.status()>=400)errors.push(r.url())});
+  const ui=(name:string)=>page.getByTestId(name);
+  const view=ui('viewport');
+  await page.setViewportSize({width:1366,height:768});
+  await page.goto('/');
+  await expect(ui('current-room')).toHaveText('Reception');
+  await expect(view).toHaveAttribute('data-assets-ready','true');
+  await expect(ui('connection-status')).toHaveText('Онлайн');
+  await expect(view).toHaveAttribute('data-self-avatar-visible','true');
+  await expect.poll(async()=>Number(await view.getAttribute('data-portal-views'))).toBeGreaterThanOrEqual(5);
+  await ui('chat-input').fill('чернетка');
+  const before=await ui('coordinates').innerText();
+  await page.screenshot({path:'artifacts/edition-classic.png'});
+  await ui('settings').click();await ui('edition-modern').click();
+  await expect(ui('edition-modern')).toHaveAttribute('aria-pressed','true');
+  await ui('close-dialog').click();
+  await expect(view).toHaveAttribute('data-self-avatar-kind','expedition');
+  await expect(view).toHaveAttribute('data-self-avatar-visible','true');
+  await expect(ui('chat-input')).toHaveValue('чернетка');
+  await expect(ui('coordinates')).toHaveText(before);
+  await expect(ui('world-canvas')).toHaveCount(1);
+  await expect(ui('pixelated')).toHaveAttribute('aria-pressed','false');
+  await page.screenshot({path:'artifacts/edition-modern.png'});
+  await ui('world-canvas').focus();
+  await page.keyboard.down('KeyD');
+  await expect.poll(()=>ui('coordinates').innerText()).not.toBe(before);
+  await page.keyboard.up('KeyD');
+  await expect(view).toHaveAttribute('data-self-avatar-clip','idle');
+  await ui('focus-mode').click();await expect(ui('chat-input')).toBeHidden();
+  await ui('focus-mode').click();await expect(ui('chat-input')).toBeVisible();
+  await ui('room-search').fill('ChatHall');await ui('room-ChatHall').click();
+  await expect(ui('current-room')).toHaveText('ChatHall');
+  await expect(view).toHaveAttribute('data-portal-views',/[1-9]/);
+  await expect(view).toHaveAttribute('data-assets-ready','true');
+  await page.screenshot({path:'artifacts/edition-hall.png'});
+  await page.setViewportSize({width:390,height:844});await page.reload();
+  await expect(view).toHaveAttribute('data-edition','modern');
+  await expect(view).toHaveAttribute('data-self-avatar-visible','true');
+  await expect(view).toHaveAttribute('data-portal-views',/[1-9]/);
+  await expect(view).toHaveAttribute('data-assets-ready','true');
+  await page.screenshot({path:'artifacts/edition-mobile.png'});
+  await ui('focus-mode').click();
+  const point=await ui('travel-stick').boundingBox();
+  const origin=await ui('coordinates').textContent();
+  await page.mouse.move(point!.x+54,point!.y+54);
+  await page.mouse.down();await page.mouse.move(point!.x+54,point!.y+15);
+  await expect.poll(()=>ui('coordinates').textContent()).not.toBe(origin);
+  await page.mouse.up();await expect(view).toHaveAttribute('data-self-avatar-clip','idle');
+  await ui('focus-mode').click();
+  await ui('toggle-rooms').click();await ui('settings').click();
+  await expect(ui('edition-modern')).toHaveAttribute('aria-pressed','true');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+  await ui('edition-classic').click();await ui('close-dialog').click();
+  await expect(view).toHaveAttribute('data-self-avatar-kind','billboard');
+  await expect(ui('pixelated')).toHaveAttribute('aria-pressed','true');
+  expect(errors).toEqual([]);
+});
+
+test('classic Worlds Center opens both archive versions from shared links',async({page})=>{
+  const errors:string[]=[];
+  page.on('pageerror',error=>errors.push(error.message));
+  page.on('response',r=>{if(r.url().includes('/imported/')&&r.status()>=400)errors.push(r.url())});
+  await page.setViewportSize({width:1317,height:682});
+  for(const [world,name] of [['WorldsChat/hub22.world','hub_center'],['WorldsCenter/worldscenter1a.world','ChatHall'],['WorldsCenter/worldscenter1a.world','TunnelTransition']]){
+    await page.goto('/?world='+encodeURIComponent(world)+'&room='+name);
+    await expect(page.getByTestId('current-room')).toHaveText(name);
+    await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
+    await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready','true');
+    await page.screenshot({path:'artifacts/center-'+name+'.png'});
+  }
+  expect(errors).toEqual([]);
+});

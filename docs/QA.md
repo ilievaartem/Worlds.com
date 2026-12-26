@@ -333,3 +333,33 @@ layouts, all original actions, recursive mirrors, or pixel-identical rendering.
   historical Worlds.com accounts or persist ordinary room-chat history.
   SMTP, password recovery, email verification, 2FA and moderation remain future
   work. Room grants protect online presence/chat, not public imported assets.
+
+## v0.10 — Player modes, rendering and account checks
+
+- Across focused runs, Playwright covered 88 tests including camera collision,
+  nested portals and mirrors, historic media, account APIs and multi-browser
+  private messages. The mode switch test checks unchanged coordinates, the chat
+  draft, one canvas, animated movement, persistence, mobile controls and
+  restoring classic mode. Browser screenshots are local to `artifacts/`.
+- The Next.js export runs against the same NestJS HTTP and WebSocket application
+  as the Vite client. After building, run the browser checks against port 5174
+  from the Compose network with the command below.
+
+```powershell
+docker compose --profile test run --rm --no-deps -e BASE_URL=http://realtime:5174 test npx playwright test tests/editions.spec.ts tests/accounts.spec.ts tests/server.spec.ts tests/classic.spec.ts
+```
+
+- The PostgreSQL grant check exercises a missing recipient, denied guest,
+  member grant and revocation. Failed account lookup leaves the room public.
+  Run it in the local test database with
+  `docker compose exec realtime npx tsx tools/check-account-access.ts`.
+  The dependency audit reported zero known advisories. This is a defensive
+  regression suite and does not establish that the service is safe to expose.
+- All 41 importer tests passed. Structural verification counted 594 worlds,
+  4,903 rooms, 336,176 objects and 12,181 local assets without missing
+  generated files, namespace collisions or broken room references.
+  Only selected rooms were checked visually. The source still has 456 missing
+  texture references (previously 507), two texture decode failures, 545
+  missing model references and 125 model decode failures. The PolyGram
+  hhatwl textures are local substitutes for absent files of the same name.
+  Their historical appearance cannot be verified from this archive alone.

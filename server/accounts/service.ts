@@ -39,7 +39,9 @@ export class AccountService {
   const name=typeof input.name==='string'?input.name.trim():'';
   if(!name||name.length>24||/[\x00-\x1f\x7f]/.test(name))throw new HttpError(400,'Ім’я: 1–24 символи');
   if(!world.avatars.has(input.avatarId))throw new HttpError(400,'Невідомий аватар');
-  const outfit=world.outfit(input.avatarId,input.outfit);
+  let outfit;
+  try { outfit=world.outfit(input.avatarId,input.outfit); }
+  catch { throw new HttpError(400,'Несумісне вбрання'); }
   return this.repo.users.update({where:{id:user.id},data:{name,avatarId:input.avatarId,outfit,bio:String(input.bio??user.bio).slice(0,1000)},select:publicUser});
  }
  async social(user:any,method:string,path:string,input:any){
@@ -74,6 +76,24 @@ export class AccountService {
   }
   throw new HttpError(404,'Не знайдено');
  }
+ async onlineFriends(user:{id:string;role:string},sessions:Iterable<{accountId?:string;roomId:number;name:string}>){
+  const live=Array.from(sessions).filter(s=>s.accountId && s.accountId!==user.id);
+  if(!live.length)return [];
+  const ids=live.map(s=>s.accountId!);
+  const links=await this.repo.friends.findMany({where:{accepted:true,OR:[
+   {senderId:user.id,recipientId:{in:ids}},{recipientId:user.id,senderId:{in:ids}}
+  ]},select:{senderId:true,recipientId:true}});
+  const accepted=new Set(links.map(f=>f.senderId===user.id?f.recipientId:f.senderId));
+  const friends=live.filter(s=>accepted.has(s.accountId!));
+  if(!friends.length)return [];
+  const hidden=user.role==='ADMIN'?[]:await this.repo.rooms.findMany({
+   where:{roomId:{in:friends.map(s=>String(s.roomId))},grants:{none:{userId:user.id}}},select:{roomId:true}
+  });
+  const denied=new Set(hidden.map(r=>r.roomId));
+  const result=new Map<string,{name:string;roomId:number}>();
+  for(const s of friends)if(!denied.has(String(s.roomId)))result.set(s.name,{name:s.name,roomId:s.roomId});
+  return [...result.values()];
+ }
  async canEnter(user:any,roomId:number){
   const room=await this.repo.rooms.findUnique({where:{roomId:String(roomId)}});
   return !room||user?.role==='ADMIN'||!!(user&&await this.repo.grants.findUnique({where:{roomId_userId:{roomId:String(roomId),userId:user.id}}}));
@@ -82,13 +102,13 @@ export class AccountService {
   if(user.role!=='ADMIN')throw new HttpError(403,'Потрібні права адміністратора');
   const roomId=String(input.roomId);
   if(input.private===false){await this.repo.rooms.deleteMany({where:{roomId}});return {ok:true};}
-  await this.repo.rooms.upsert({where:{roomId},create:{roomId},update:{}});
-  if(input.username){
-   const other=await this.repo.users.findUnique({where:{username:String(input.username).toLowerCase()}});
+  if(input.username!==undefined || input.allow!==undefined){
+   if(typeof input.username!=='string'||!input.username.trim()||typeof input.allow!=='boolean')throw new HttpError(400,'Вкажіть логін і дозвіл');
+   const other=await this.repo.users.findUnique({where:{username:input.username.trim().toLowerCase()}});
    if(!other)throw new HttpError(404,'Акаунт не знайдено');
    if(input.allow===false)await this.repo.grants.deleteMany({where:{roomId,userId:other.id}});
-   else await this.repo.grants.upsert({where:{roomId_userId:{roomId,userId:other.id}},create:{roomId,userId:other.id},update:{}});
-  }
+   else await this.repo.grantRoom(roomId,other.id);
+  } else await this.repo.rooms.upsert({where:{roomId},create:{roomId},update:{}});
   return {ok:true};
  }
 }

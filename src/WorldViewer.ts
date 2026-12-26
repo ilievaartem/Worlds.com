@@ -8,6 +8,7 @@ import { portalFrame, portalTransform, crossesPortal } from './portalMath';
 import { LegacyRuntime } from './LegacyRuntime';
 import { LegacyAudio } from './LegacyAudio';
 import { WorldRepository } from './WorldRepository';
+import { ExpeditionPenguin } from './ExpeditionPenguin';
 
 const portalTypes = ['Portal', 'TwoWayPortal', 'MontyDoor', 'AnimatingDoor'];
 // Original saved mirrors are usually self-connected Portal objects, not a
@@ -53,6 +54,7 @@ export class WorldViewer {
   private textureLoader = new THREE.TextureLoader();
   private animatedMaterials = new Map<THREE.MeshBasicMaterial | THREE.MeshLambertMaterial, {sequence:TextureSequence; maps:THREE.Texture[]; elapsed:number; index:number}>();
   private pendingTextures = 0;
+  private loadingPacket = false;
   private room: LegacyObject | null = null;
   private yaw = 0;
   private pitch = 0;
@@ -64,6 +66,14 @@ export class WorldViewer {
   private pointer: { id: number; x: number; y: number; startX: number; startY: number } | null = null;
   private wireframe = false;
   private pixelated = true;
+  private modern = false;
+  private velocity = new THREE.Vector3();
+  private stick = new THREE.Vector2();
+  private fillLight = new THREE.PointLight(0xbdefff,36000,580,2);
+  private selfOutfit:AvatarOutfit = {};
+  private lastPlayers:PlayerState[] = [];
+  private lastSelf:string|null = null;
+  private failedTextures = new Set<string>();
   private colliders: THREE.Mesh[] = [];
   private cameraObstacles: THREE.Mesh[] = [];
   private portals: THREE.Mesh[] = [];
@@ -81,6 +91,8 @@ export class WorldViewer {
   private portalCamera = new THREE.PerspectiveCamera();
   private portalCooldown = 0;
   private renderedFrames = 0;
+  private lastPortalTime = -Infinity;
+  private lastPortalEye = new THREE.Matrix4();
   private walking = true;
   private velocityY = 0;
   private peerRoot = new THREE.Group();
@@ -159,9 +171,9 @@ export class WorldViewer {
     window.addEventListener('keyup', event => this.keys.delete(event.code), options);
     window.addEventListener('blur', () => this.stopMovement(), options);
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.stopMovement(); }, options);
-    canvas.addEventListener('blur', () => this.keys.clear(), options);
+    canvas.addEventListener('blur', () => this.stopMovement(), options);
     canvas.addEventListener('pointerdown', event => {
-      if (!event.isPrimary || event.button !== 0 || this.pointer) return;
+      if ((!event.isPrimary && !this.modern) || event.button !== 0 || this.pointer) return;
       canvas.focus();
       this.dragging = true;
       this.moved = false;
@@ -206,9 +218,19 @@ export class WorldViewer {
       this.host.dataset.assetsReady = 'false';
       const finished = () => {
         this.pendingTextures--;
-        this.host.dataset.assetsReady = String(this.pendingTextures === 0);
+        // A portal target can still hold the frame drawn before the panorama
+        // loaded. Refresh it before advertising the completed frame.
+        if (this.pendingTextures === 0) this.lastPortalTime = -Infinity;
       };
       texture = this.textureLoader.load(url, finished, undefined, () => {
+        // Provide a valid surface even when a downloaded image cannot decode.
+        const tile=document.createElement('canvas');tile.width=tile.height=32;
+        const ctx=tile.getContext('2d')!;
+        ctx.fillStyle='#84909a';ctx.fillRect(0,0,32,32);
+        ctx.strokeStyle='#76818b';ctx.strokeRect(.5,.5,31,31);
+        texture!.image=tile;texture!.needsUpdate=true;
+        this.failedTextures.add(url);
+        this.host.dataset.failedTextures=String(this.failedTextures.size);
         finished();
         this.callbacks.status('Не вдалося завантажити одну з текстур. Перевірте імпорт.');
       });
@@ -216,6 +238,8 @@ export class WorldViewer {
       // Native UVs count image rows from the top, like the decoded PNGs.
       texture.flipY = billboard;
       texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+      if (billboard) texture.wrapS = texture.wrapT = THREE.ClampToEdgeWrapping;
+      texture.anisotropy=this.anisotropy();
       texture.magFilter = this.pixelated ? THREE.NearestFilter : THREE.LinearFilter;
       texture.minFilter = THREE.LinearMipmapLinearFilter;
       this.textures.set(cacheKey, texture);
@@ -223,12 +247,12 @@ export class WorldViewer {
     return texture;
   }
 
-  private material(node?: LegacyObject, batch?: ModelBatch, surfaceSide: THREE.Side = THREE.DoubleSide): THREE.MeshBasicMaterial {
+  private material(node?: LegacyObject, batch?: ModelBatch, surfaceSide: THREE.Side = THREE.DoubleSide, decal = false): THREE.MeshBasicMaterial {
     const url = batch?.texture ?? node?.textureUrl;
     const rgb = batch?.color ?? (node?.color ?? [160, 160, 160]).map(c => c / 255);
     const opacity = THREE.MathUtils.clamp(batch?.opacity ?? node?.opacity ?? 1, 0, 1);
     const side = batch ? (batch.doubleSided ? THREE.DoubleSide : THREE.FrontSide) : surfaceSide;
-    const key = JSON.stringify([url, rgb, opacity, node?.embeddedTexture, side]);
+    const key = JSON.stringify([url, rgb, opacity, node?.embeddedTexture, side, decal]);
     const cached = this.materialCache.get(key);
     if (cached) return cached;
     let map = url ? this.texture(url) : null;
@@ -244,12 +268,15 @@ export class WorldViewer {
       ctx.textBaseline = 'middle';
       ctx.fillText(embedded.text ?? '', 8, 64, 496);
       map = new THREE.CanvasTexture(canvas);
+      map.flipY=false;
+      map.wrapS=map.wrapT=THREE.RepeatWrapping;
       map.colorSpace = THREE.SRGBColorSpace;
     }
     // RenderWare's stored fallback colours are often palette placeholders.
     // Textured surfaces use the decoded original image without those tints.
     const color = map ? new THREE.Color(0xffffff) : new THREE.Color().setRGB(rgb[0], rgb[1], rgb[2], THREE.SRGBColorSpace);
     const material = new THREE.MeshBasicMaterial({ map, color, side,
+      polygonOffset: decal, polygonOffsetFactor: -1, polygonOffsetUnits: -2,
       transparent: opacity < 1, opacity, wireframe: this.wireframe, alphaTest: 0.01 });
     this.materialCache.set(key, material);
     if (url) this.bindAnimation(material, url);
@@ -258,7 +285,11 @@ export class WorldViewer {
 
   private bindAnimation(material: THREE.MeshBasicMaterial | THREE.MeshLambertMaterial, url: string) {
     const sequence = this.data.textureAnimations?.[url];
-    if (sequence?.frames.length) this.animatedMaterials.set(material, {sequence,maps:sequence.frames.map(frame=>this.texture(frame)),elapsed:0,index:0});
+    if (sequence?.frames.length) {
+      const maps=sequence.frames.map(frame=>this.texture(frame));
+      material.map=maps[0];
+      this.animatedMaterials.set(material, {sequence,maps,elapsed:0,index:0});
+    }
     else this.animatedMaterials.delete(material);
   }
 
@@ -291,7 +322,8 @@ export class WorldViewer {
     return geometry;
   }
 
-  private build(id: number, ancestors: Set<number>, background: boolean, view: RoomScene): THREE.Object3D | null {
+  private build(id: number, ancestors: Set<number>, background: boolean, view: RoomScene,
+    layer: 'objects' | 'environment' | 'portal' = 'objects'): THREE.Object3D | null {
     const node = this.get(id);
     if (!node || node.invalidTransform || ancestors.has(id)) return null;
     const branch = new Set(ancestors).add(id);
@@ -343,7 +375,13 @@ export class WorldViewer {
       const bottom = flipV ? y : y+v, top = flipV ? y+v : y;
       const geometry = this.geometry(`rect-${id}`, [0, 0, 0, 1, 0, 0, 1, 0, 1, 0, 0, 0, 1, 0, 1, 0, 0, 1],
         [left,bottom,right,bottom,right,top,left,bottom,right,top,left,top]);
-      addMesh(geometry, this.material(this.get(node.material), undefined, THREE.FrontSide));
+      // Posters and floor markings sit flush with the RoomEnvironment.
+      // Its own floors can also be non-colliding, so flags alone don't
+      // distinguish the two layers. Door panels can overlap a portal too.
+      const surface = this.get(node.material);
+      const decoration = layer === 'objects' && ((node.flags ?? 0) & 3) === 1;
+      const decal = node.type === 'Rect' && (decoration || layer === 'portal') && !!(surface?.textureUrl || surface?.embeddedTexture);
+      addMesh(geometry, this.material(surface, undefined, THREE.FrontSide, decal));
     } else if (node.type === 'Hologram' && node.textureUrl) {
       const material = this.material(node).clone();
       this.extraMaterials.push(material);
@@ -379,8 +417,9 @@ export class WorldViewer {
         if (!background) { view.meshes.push(mesh); if ((node.flags ?? 0) & 2) view.colliders.push(mesh); }
       });
     }
+    const childLayer = node.type === 'RoomEnvironment' ? 'environment' : isPortal(node) ? 'portal' : layer;
     for (const child of node.children ?? []) {
-      const value = this.build(child, branch, background, view);
+      const value = this.build(child, branch, background, view, childLayer);
       if (value) group.add(value);
     }
     return group;
@@ -406,6 +445,7 @@ export class WorldViewer {
       }
     }
     view.background.background = new THREE.Color(room.sky == null ? 0x080b10 : room.sky & 0xffffff);
+    this.styleScene(view);
     this.views.set(id, view);
     if (room.background) {
       const value = this.build(room.background, new Set(), true, view);
@@ -422,8 +462,15 @@ export class WorldViewer {
   async visitRoom(id: number) {
     const generation = ++this.visitGeneration;
     this.stopMovement();
+    this.loadingPacket=true;
     this.host.dataset.assetsReady = 'false';
-    await this.repository.loadRoom(id);
+    try { await this.repository.loadRoom(id); }
+    finally {
+      if(generation===this.visitGeneration){
+        this.loadingPacket=false;
+        this.host.dataset.assetsReady=String(this.pendingTextures===0);
+      }
+    }
     if (this.disposed || generation !== this.visitGeneration) return false;
     if (this.currentRoomId !== id) this.setRoom(id);
     this.host.dataset.assetsReady = String(this.pendingTextures === 0);
@@ -434,13 +481,14 @@ export class WorldViewer {
     const room = this.get(id);
     if (!room || !['Room', 'WrStaircase', 'WrRamp', 'Stair'].includes(room.type)) return;
     this.visitGeneration++;
+    this.loadingPacket=false;
     for (const cached of this.views.values()) for (const portal of cached.portals) portal.material = portal.userData.fallback;
     this.portalTargets.forEach(target => target.dispose()); this.portalTargets.clear();
     this.portalMaterials.forEach(material => material.dispose()); this.portalMaterials.clear();
     this.audio.clear();
     this.room = room;
     this.prefetching.clear();
-    this.keys.clear();
+    this.stopMovement();
     const view = this.createView(id);
     this.active = view; this.scene = view.scene; this.root = view.root;
     this.backgroundScene = view.background; this.backgroundRoot = view.backgroundRoot;
@@ -454,6 +502,7 @@ export class WorldViewer {
       if (source.type === 'AnimatingDoor') object.userData.doorOpen = false;
     }
     this.scene.add(this.peerRoot, this.selfRoot);
+    if(this.modern)this.scene.add(this.fillLight);
     this.root.updateMatrixWorld(true);
     for (const object of Object.values(this.data.graph.objects)) {
       if (object.type === 'AnimateAction' && view.nodes.has(this.actionOwner(object.id))) {
@@ -470,6 +519,7 @@ export class WorldViewer {
     this.runtime.enter(view.nodes);
     this.portalCooldown = performance.now() + 350;
     this.host.dataset.portalViews = '0';
+    this.lastPortalTime=-Infinity;
     this.updateViewCamera();
     this.emitStats(0);
     this.trimViews();
@@ -512,6 +562,7 @@ export class WorldViewer {
 
   resetCamera() {
     if (!this.room) return;
+    this.stopMovement(); this.velocityY=0;
     const xyz = this.get(this.room.spawn)?.xyz ?? [0, 0, 150];
     this.camera.position.set(xyz[0], xyz[2], -xyz[1]);
     const axis = this.get(this.room.axis)?.xyz ?? [0, 0, -1];
@@ -560,9 +611,14 @@ export class WorldViewer {
   }
 
   focus() { this.renderer.domElement.focus(); }
+  steer(side:number,forward:number){
+    if(this.modern)this.stick.set(side,forward).clampLength(0,1);
+  }
   setKey(key: string, down: boolean) { if (down) this.keys.add(key); else this.keys.delete(key); }
   stopMovement() {
     this.keys.clear();
+    this.velocity.setScalar(0);
+    this.stick.set(0,0);
     this.dragging = false;
     this.pointer = null;
   }
@@ -584,6 +640,7 @@ export class WorldViewer {
   }
   setFieldOfView(value: number) {
     if (!Number.isFinite(value)) return;
+    this.lastPortalTime=-Infinity;
     this.camera.fov = this.viewCamera.fov = THREE.MathUtils.clamp(value, 45, 100);
     this.camera.updateProjectionMatrix(); this.viewCamera.updateProjectionMatrix();
     this.host.dataset.fieldOfView = String(this.camera.fov);
@@ -598,7 +655,9 @@ export class WorldViewer {
     if (!avatar || (this.selfAvatarId === avatar.id && this.selfOutfitKey === outfitKey(outfit))) return;
     const request = ++this.selfAvatarRequest;
     this.selfOutfitKey = outfitKey(outfit);
+    this.selfOutfit = outfit;
     for (const child of [...this.selfRoot.children]) {
+      child.userData.penguin?.dispose();
       (child.userData.avatarActor as AvatarActor | undefined)?.dispose();
       if (child instanceof THREE.Sprite) child.material.dispose();
       this.selfRoot.remove(child);
@@ -608,6 +667,13 @@ export class WorldViewer {
     this.host.dataset.selfAvatarKind = avatar.kind ?? 'billboard';
     this.host.dataset.selfOutfit = this.selfOutfitKey;
     this.host.dataset.selfAvatarJoints = '0';
+    this.host.dataset.selfAvatarClip = '';
+    this.host.dataset.avatarError = '';
+    if(this.modern && avatar.id==='penguin'){
+      this.selfRoot.add(new ExpeditionPenguin().root);
+      this.host.dataset.selfAvatarKind='expedition';
+      this.updateViewCamera();return;
+    }
     if (avatar.kind === 'skeletal') {
       this.pendingTextures++; this.host.dataset.assetsReady = 'false';
       void this.avatarAssets.actor(avatar,outfit,url=>this.texture(url,true)).then(actor=>{
@@ -615,7 +681,7 @@ export class WorldViewer {
         this.selfRoot.add(actor.object); this.host.dataset.selfAvatarJoints = String(actor.skeleton.bones.length);
         void actor.play('idle'); this.updateViewCamera();
       }).catch(error=>{ if (!this.abort.signal.aborted) this.callbacks.status(`Персонаж: ${error.message}`); })
-        .finally(()=>{ this.pendingTextures--; this.host.dataset.assetsReady = String(this.pendingTextures === 0); });
+        .finally(()=>{ this.pendingTextures--; this.host.dataset.assetsReady = String(!this.loadingPacket && this.pendingTextures === 0); });
       return;
     }
     const sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: avatar.url ? this.texture(avatar.url,false,true) : null, transparent: true, alphaTest: .1 }));
@@ -635,8 +701,8 @@ export class WorldViewer {
     this.selfRoot.position.copy(this.camera.position).add(new THREE.Vector3(0, -120, 0));
     let distance = 0;
     if (this.cameraMode === 'third') {
-      const target = this.camera.position.clone().add(new THREE.Vector3(0, -25, 0));
-      const offset = new THREE.Vector3(0, 0, this.thirdPersonDistance).applyQuaternion(this.camera.quaternion).add(new THREE.Vector3(0, 55, 0));
+      const target = this.camera.position.clone().add(new THREE.Vector3(0, this.modern?12:-8, 0));
+      const offset = new THREE.Vector3(0, 0, this.thirdPersonDistance*(this.modern?1.18:1)).applyQuaternion(this.camera.quaternion).add(new THREE.Vector3(0, this.modern?82:55, 0));
       distance = offset.length();
       this.ray.set(target, offset.clone().normalize()); this.ray.far = distance;
       // The chase camera stays in the player's room. Letting it independently
@@ -650,8 +716,14 @@ export class WorldViewer {
     // At a wall, a full-size billboard can cover the entire viewport. Fade it
     // according to its projected height rather than merely the camera distance.
     const projectedHeight = self && distance > 0 ? self.userData.baseHeight / (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.viewCamera.fov / 2))) : Infinity;
-    const selfOpacity = THREE.MathUtils.clamp((1 - projectedHeight) / .4, 0, 1);
+    // At a spawn against a wall, keep the head in frame until the eye
+    // actually reaches the avatar. This affects only the local chase view.
+    const scale=THREE.MathUtils.clamp((this.modern?.52:.60)/projectedHeight,.38,1);
+    this.selfRoot.scale.setScalar(this.cameraMode==='third'?scale:1);
+    if(this.cameraMode==='third')this.selfRoot.position.y+=78*(1-scale);
+    const selfOpacity = THREE.MathUtils.smoothstep(distance,65,152);
     if (self instanceof THREE.Sprite) self.material.opacity = selfOpacity;
+    self?.userData.penguin?.fade(THREE.MathUtils.smoothstep(distance,65,112));
     (self?.userData.avatarActor as AvatarActor | undefined)?.setOpacity(selfOpacity);
     this.selfRoot.visible = this.cameraMode === 'third' && distance >= 65 && !!self && selfOpacity > .02;
     this.viewCamera.updateMatrixWorld(true);
@@ -686,7 +758,10 @@ export class WorldViewer {
     if (!this.get(room.id)) {
       if (this.prefetching.size < 8 && !this.prefetching.has(room.id)) {
         this.prefetching.add(room.id);
-        void this.repository.loadRoom(room.id).catch(() => {});
+        void this.repository.loadRoom(room.id).then(()=>this.prefetching.delete(room.id)).catch(()=>{
+          // Don't retry failed downloads every frame. Explicit travel can retry immediately.
+          window.setTimeout(()=>this.prefetching.delete(room.id),15000);
+        });
       }
       return null;
     }
@@ -803,15 +878,44 @@ export class WorldViewer {
     if (value) this.portals.forEach(portal => { portal.material = portal.userData.fallback; });
   }
 
+  private anisotropy(){
+    return this.modern && !this.pixelated ? Math.min(8,this.renderer.capabilities.getMaxAnisotropy()) : 1;
+  }
+  private styleScene(view:RoomScene){
+    const fill=view.scene.getObjectByName('expedition-fill');
+    if(fill)view.scene.remove(fill);
+    view.scene.fog=null;
+    if(this.modern){
+      const sky=new THREE.HemisphereLight(0xe4f6ff,0xd4ac94,1.05);
+      sky.name='expedition-fill';view.scene.add(sky);
+      view.scene.fog=new THREE.FogExp2(0x7796b5,.000085);
+    }
+  }
+  setModern(value:boolean){
+    this.host.dataset.edition=value?'modern':'classic';
+    if(this.modern===value)return;
+    this.modern=value;this.stopMovement();
+    if(value)this.scene.add(this.fillLight);
+    else this.fillLight.removeFromParent();
+    this.views.forEach(view=>this.styleScene(view));
+    this.setPixelated(this.pixelated);
+    const avatar=this.selfAvatarId;
+    if(avatar==='penguin'){this.selfAvatarId='';this.setSelfAvatar(avatar,this.selfOutfit);}
+    const players=this.lastPlayers, self=this.lastSelf;
+    this.setPeers([],null);this.setPeers(players,self);
+    this.resize();this.updateViewCamera();
+  }
   setPixelated(value: boolean) {
     this.pixelated = value;
     this.textures.forEach(texture => {
       texture.magFilter = value ? THREE.NearestFilter : THREE.LinearFilter;
+      texture.anisotropy=this.anisotropy();
       texture.needsUpdate = true;
     });
   }
 
   private resize() {
+    this.lastPortalTime=-Infinity;
     const width = Math.max(1, this.host.clientWidth), height = Math.max(1, this.host.clientHeight);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
@@ -819,10 +923,16 @@ export class WorldViewer {
     this.viewCamera.updateProjectionMatrix();
     this.renderer.setSize(width, height);
     // Targets created at a previous aspect ratio otherwise stretch portal views.
-    for (const target of this.portalTargets.values()) {
-      const targetWidth = Math.min(768, width);
+    for (const [key,target] of this.portalTargets) {
+      const targetWidth = this.portalWidth(key,width);
       target.setSize(targetWidth, Math.max(128, Math.round(targetWidth / this.camera.aspect)));
     }
+  }
+
+  private portalWidth(key:string,width:number){
+    const nested=key.replace(/^-[0-9]+-/,'').includes('-');
+    const maxSide=nested?384:this.modern?1152:768;
+    return Math.max(1,Math.round(Math.min(width,maxSide,maxSide*this.camera.aspect)));
   }
 
   private pickObject(event: PointerEvent) {
@@ -846,10 +956,12 @@ export class WorldViewer {
   private renderPortals(view: RoomScene | null = this.active, eye: THREE.PerspectiveCamera = this.viewCamera, prefix: number[] = []) {
     if (!view || this.wireframe) return;
     let rendered = 0;
-    let budget = 12;
+    // Nested views must never exhaust the six foreground windows. Reception
+    // has five panoramic surfaces, each with several nested portals.
+    let nestedBudget = 6;
     const render = (mesh: THREE.Mesh, camera: THREE.PerspectiveCamera, path: number[], depth: number): boolean => {
       const frustum = new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
-      if (!budget || !this.visible(mesh) || !frustum.intersectsObject(mesh)) return false;
+      if ((depth && nestedBudget<=0) || !this.visible(mesh) || !frustum.intersectsObject(mesh)) return false;
       if (mesh.userData.node.type === 'AnimatingDoor' && !mesh.parent?.userData.doorOpen) { mesh.material = mesh.userData.fallback; return false; }
       const frame = portalFrame(mesh.matrixWorld);
       const centre = new THREE.Vector3().setFromMatrixPosition(frame), normal = new THREE.Vector3().setFromMatrixColumn(frame, 2);
@@ -857,10 +969,10 @@ export class WorldViewer {
       const node = mesh.userData.node as LegacyObject, destination = this.destination(node);
       if (!destination || path.includes(node.id)) return false;
       const key = [...path, node.id].join('-');
-      budget--;
+      if(depth)nestedBudget--;
       let target = this.portalTargets.get(key);
       if (!target) {
-        const width = Math.min(768, this.host.clientWidth), height = Math.max(128, Math.round(width / this.camera.aspect));
+        const width = this.portalWidth(key,this.host.clientWidth), height = Math.max(128, Math.round(width / this.camera.aspect));
         target = new THREE.WebGLRenderTarget(width, height, { depthBuffer: true });
         target.texture.colorSpace = THREE.LinearSRGBColorSpace;
         this.portalTargets.set(key, target);
@@ -907,11 +1019,18 @@ export class WorldViewer {
       mesh.material = this.portalMaterials.get(key)!;
       return true;
     };
-    for (const mesh of view.portals) if (rendered < 6 && render(mesh, eye, prefix, 0)) rendered++;
+    const forward=eye.getWorldDirection(new THREE.Vector3());
+    const priority=(mesh:THREE.Mesh)=>new THREE.Vector3().setFromMatrixPosition(portalFrame(mesh.matrixWorld)).sub(eye.position).normalize().dot(forward);
+    const windows=view.portals.map(mesh=>({mesh,score:priority(mesh)})).sort((a,b)=>b.score-a.score);
+    for (const {mesh} of windows) {
+      mesh.material=mesh.userData.fallback;
+      if (rendered < 6 && render(mesh, eye, prefix, 0)) rendered++;
+    }
     if (!prefix.length && view === this.active) this.host.dataset.portalViews = String(rendered);
   }
 
   setPeers(players: PlayerState[], selfId: string | null) {
+    this.lastPlayers=players;this.lastSelf=selfId;
     const self = players.find(player => player.id === selfId);
     if (self) {
       this.setSelfAvatar(self.avatarId,self.outfit);
@@ -922,6 +1041,7 @@ export class WorldViewer {
     this.host.dataset.peers = String(others.length);
     for (const [id, group] of this.peers) if (!ids.has(id)) {
       group.userData.disposed = true;
+      group.children[0]?.userData.penguin?.dispose();
       (group.children[0]?.userData.avatarActor as AvatarActor | undefined)?.dispose();
       this.peerRoot.remove(group);
       group.traverse(child => { if (child instanceof THREE.Sprite) { if (child.userData.label) child.material.map?.dispose(); child.material.dispose(); } });
@@ -931,6 +1051,7 @@ export class WorldViewer {
       let group = this.peers.get(player.id);
       if (group && (group.userData.avatarId !== player.avatarId || group.userData.name !== player.name || group.userData.outfitKey !== outfitKey(player.outfit))) {
         group.userData.disposed = true;
+        group.children[0]?.userData.penguin?.dispose();
         (group.children[0]?.userData.avatarActor as AvatarActor | undefined)?.dispose();
         this.peerRoot.remove(group);
         group.traverse(child => { if (child instanceof THREE.Sprite) { if (child.userData.label) child.material.map?.dispose(); child.material.dispose(); } });
@@ -946,7 +1067,9 @@ export class WorldViewer {
         const aspect = avatar?.aspect ?? .8, height = Math.min(180, 240 / aspect);
         sprite.userData.baseHeight = height;
         sprite.scale.set(height * aspect, height, 1); sprite.position.y = height / 2; group.add(sprite);
-        if (avatar?.kind === 'skeletal') {
+        if(this.modern && avatar?.id==='penguin'){
+          group.remove(sprite);sprite.material.dispose();group.add(new ExpeditionPenguin().root);
+        } else if (avatar?.kind === 'skeletal') {
           sprite.visible = false;
           const owner = group;
           void this.avatarAssets.actor(avatar,player.outfit ?? {},url=>this.texture(url,true)).then(actor=>{
@@ -975,7 +1098,15 @@ export class WorldViewer {
     for (const group of this.peers.values()) {
       const speed = group.position.distanceTo(group.userData.target);
       group.position.lerp(group.userData.target, 1 - Math.exp(-12 * dt));
+      // Multiple arrivals share one spawn. Avoid drawing a second face inside the camera.
+      group.visible=group.position.distanceToSquared(this.selfRoot.position)>42*42;
       const gesture = group.userData.gestureUntil > Date.now() ? group.userData.gesture : null;
+      const penguin=group.children[0]?.userData.penguin as ExpeditionPenguin|undefined;
+      if(penguin){
+        penguin.root.rotation.y=(group.userData.yaw??0)+Math.PI;
+        if(this.avatarAnimationsEnabled)penguin.update(dt,speed*10,gesture);
+        continue;
+      }
       const actor = group.children[0]?.userData.avatarActor as AvatarActor | undefined;
       if (actor) {
         actor.object.rotation.y = (group.userData.yaw ?? 0) + Math.PI;
@@ -985,12 +1116,20 @@ export class WorldViewer {
       }
       const sprite = group.children[0] as THREE.Sprite;
       if (!(sprite instanceof THREE.Sprite)) continue;
+      if(!this.avatarAnimationsEnabled)continue;
       sprite.position.y = sprite.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(time / 110) * 12 : 0);
       sprite.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
       sprite.scale.y = sprite.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
     }
     const self = this.selfRoot.children[0];
     const gesture = this.selfGesture.until > Date.now() ? this.selfGesture.name : null;
+    const penguin=self?.userData.penguin as ExpeditionPenguin|undefined;
+    if(penguin){
+      penguin.root.rotation.y=this.yaw+Math.PI;
+      const speed=this.previousSelfPosition.distanceTo(this.camera.position)/Math.max(.001,dt);
+      if(this.avatarAnimationsEnabled)penguin.update(dt,speed,gesture);
+      this.host.dataset.selfAvatarClip=gesture??(speed>450?'run':speed>5?'walk':'idle');
+    }
     const actor = self?.userData.avatarActor as AvatarActor | undefined;
     if (actor) {
       const moving = this.previousSelfPosition.distanceToSquared(this.camera.position) > .05;
@@ -1001,7 +1140,7 @@ export class WorldViewer {
       this.host.dataset.avatarError = actor.error;
     }
     this.previousSelfPosition.copy(this.camera.position);
-    if (self instanceof THREE.Sprite) {
+    if (self instanceof THREE.Sprite && this.avatarAnimationsEnabled) {
       self.position.y = self.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(time / 110) * 12 : 0);
       self.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
       self.scale.y = self.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
@@ -1015,18 +1154,28 @@ export class WorldViewer {
   }
 
   private animate = (time: number) => {
-    const dt = Math.min((time - (this.last || time)) / 1000, 0.05);
+    const elapsed = (time - (this.last || time)) / 1000;
+    if(this.last && !document.hasFocus() && elapsed<.1 && !this.keys.size && !this.dragging){
+      this.frameId=requestAnimationFrame(this.animate);
+      return;
+    }
+    const dt = Math.min(elapsed, 0.05);
     this.last = time;
     if (this.keys.has('ArrowLeft')) this.yaw += dt * 1.6;
     if (this.keys.has('ArrowRight')) this.yaw -= dt * 1.6;
-    const forward = Number(this.keys.has('KeyW') || this.keys.has('ArrowUp')) - Number(this.keys.has('KeyS') || this.keys.has('ArrowDown'));
-    const side = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA'));
+    const forward = Number(this.keys.has('KeyW') || this.keys.has('ArrowUp')) - Number(this.keys.has('KeyS') || this.keys.has('ArrowDown')) + this.stick.y;
+    const side = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')) + this.stick.x;
     const direction = new THREE.Vector3(side * Math.cos(this.yaw) - forward * Math.sin(this.yaw), 0,
       -side * Math.sin(this.yaw) - forward * Math.cos(this.yaw));
     const step = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') ? 700 : 350) * dt;
-    if (direction.lengthSq()) {
-      direction.normalize();
-      const delta = direction.multiplyScalar(step), next = this.camera.position.clone().add(delta);
+    const delta=direction.clampLength(0,1).multiplyScalar(step);
+    if(this.modern && dt>0){
+      this.velocity.lerp(delta.multiplyScalar(1/dt),1-Math.exp(-(direction.lengthSq()?12:18)*dt));
+      if(this.velocity.lengthSq()<.25)this.velocity.setScalar(0);
+      delta.copy(this.velocity).multiplyScalar(dt);
+    }
+    if (delta.lengthSq()) {
+      const next = this.camera.position.clone().add(delta);
       let crossed = false;
       if (time > this.portalCooldown) for (const portal of this.portals) {
         if (this.visible(portal) && (portal.userData.node.type !== 'AnimatingDoor' || portal.parent?.userData.doorOpen) && crossesPortal(this.camera.position, next, portal.matrixWorld) && this.destination(portal.userData.node) && this.clearPath(delta)) {
@@ -1046,12 +1195,20 @@ export class WorldViewer {
     this.root.updateMatrixWorld(true);
     this.orient();
     this.updateViewCamera();
+    if(this.modern)this.fillLight.position.copy(this.viewCamera.position).add(new THREE.Vector3(65,110,25));
     if (this.avatarAnimationsEnabled) for (const [material,binding] of this.animatedMaterials) {
       binding.elapsed += dt * 1000;
       const index = textureFrame(binding.sequence, binding.elapsed);
       if (index !== binding.index) { material.map = binding.maps[index]; binding.index = index; }
     }
-    if (++this.renderedFrames % 3 === 0) this.renderPortals();
+    this.renderedFrames++;
+    // Keep windows responsive when turning, but reuse the last view while idle.
+    const movingEye=!this.lastPortalEye.equals(this.viewCamera.matrixWorld);
+    if (time-this.lastPortalTime >= (movingEye?33:230)) {
+      this.renderPortals();
+      this.lastPortalTime=time;
+      this.lastPortalEye.copy(this.viewCamera.matrixWorld);
+    }
     this.animatePeers(dt, time);
     if (this.active) this.prepareView(this.active, this.viewCamera);
     this.backgroundRoot.position.copy(this.viewCamera.position);
@@ -1059,8 +1216,9 @@ export class WorldViewer {
     this.renderer.render(this.backgroundScene, this.viewCamera);
     this.renderer.clearDepth();
     this.renderer.render(this.scene, this.viewCamera);
+    this.host.dataset.assetsReady = String(!this.loadingPacket && this.pendingTextures === 0);
     if (time - this.lastStats > 350) {
-      this.emitStats(dt > 0 ? Math.round(1 / dt) : 0);
+      this.emitStats(elapsed > 0 ? Math.max(1,Math.round(1 / elapsed)) : 0);
       this.lastStats = time;
     }
     this.frameId = requestAnimationFrame(this.animate);
@@ -1091,6 +1249,7 @@ export class WorldViewer {
     runtimeMaterials.forEach(material => material.dispose());
     this.setPeers([], null);
     for (const child of [...this.selfRoot.children]) {
+      child.userData.penguin?.dispose();
       (child.userData.avatarActor as AvatarActor | undefined)?.dispose();
       if (child instanceof THREE.Sprite) child.material.dispose();
     }

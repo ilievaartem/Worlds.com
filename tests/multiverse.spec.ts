@@ -11,6 +11,7 @@ async function visit(page: Page, path: string) {
   await page.getByTestId('worlds').click();
   await page.getByTestId('world-search').fill(path);
   await page.getByTestId(`world-open-${path}`).click();
+  await expect(page.getByTestId('world-loading')).toHaveText('Локальний світ відкрито');
   await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready', 'true');
 }
 async function name(page: Page, value: string) {
@@ -58,6 +59,7 @@ test('original MIDI music decodes, plays, changes volume and pauses through expl
   await ready(page);
   await visit(page, 'AvatarGallery/avatar.world');
   await page.getByTestId('settings').click();
+  await expect(page.locator('.settings-panel')).toHaveAttribute('data-world','AvatarGallery/avatar.world');
   await expect(page.getByTestId('sound-toggle')).toHaveAttribute('aria-pressed', 'false');
   await page.getByTestId('sound-toggle').click();
   const options = await page.getByTestId('music-track').locator('option').evaluateAll(nodes => nodes.map(n => ({ text: n.textContent, value: (n as HTMLOptionElement).value })));

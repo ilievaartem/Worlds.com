@@ -93,6 +93,17 @@ class Importer:
         name = name.replace("\\", "/")
         while name.lower().startswith("rel:"):
             name = name[4:]
+        # Archived distribution links can refer to an exact local resource.
+        # Never fetch the URL or resolve suffixes against a different world.
+        legacy = re.fullmatch(r'https?://www-static\.us\.worlds\.net/3DCDup/([^?#]+)', name, re.I)
+        if legacy:
+            parts = legacy.group(1).split('/')
+            if any(part in ('', '.', '..') for part in parts):
+                return None
+            return self.names.get((ROOT + legacy.group(1)).lower())
+        if re.fullmatch(r'avatar:[\w.-]+\.mov', name, re.I):
+            stem = name[7:-4].lower()
+            return self.names.get(ROOT+'avatargallery/tex/'+stem+'.mov')
         if name.lower().startswith("home:"):
             path = ROOT + name[5:].lstrip('/')
         elif re.match(r"^[A-Za-z][\w+.-]*:", name):
@@ -110,6 +121,9 @@ class Importer:
         for candidate in candidates:
             if candidate.lower() in self.names:
                 return self.names[candidate.lower()]
+        # The same eight wall panels ship in two PolyGram bundles.
+        if re.fullmatch(r'tex/hhatwl[1-8]\.cmp', name, re.I):
+            return self.names.get(ROOT+'polygram/'+name.lower())
         return None
 
     def audio(self, name, base):

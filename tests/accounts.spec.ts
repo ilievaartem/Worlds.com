@@ -9,6 +9,7 @@ test('two browsers accept friendship and exchange durable internal mail through 
   await alice.getByTestId('friend-username').fill(b);await alice.getByTestId('friend-send').click();
   await expect(alice.getByTestId('friend-list')).toContainText('Запит надіслано');
   await bob.getByTestId('social-refresh').click();await bob.getByRole('button',{name:'Прийняти',exact:true}).click();
+  await expect.poll(async()=> (await (await first.request.get(baseURL+'/api/account/online-friends')).json()).map((p:{name:string})=>p.name)).toContain('@'+b);
   await alice.getByTestId('social-refresh').click();await expect(alice.getByTestId('friend-list')).toContainText('Друзі');
   await alice.getByTestId('mail-to').fill(b);await alice.getByTestId('mail-subject').fill('Offline hello');await alice.getByTestId('mail-body').fill('Stored message <script>plain text</script>');await alice.getByTestId('mail-send').click();
   await expect(alice.getByTestId('mail-list')).toContainText('Offline hello');await bob.reload();await bob.getByTestId('account-open').click();
@@ -52,6 +53,7 @@ test('accounts persist profiles; friend acceptance protects private mail and acc
   expect((await post(guest,'/login',{username:alice,password:'wrong-password'})).status()).toBe(401);
   expect((await guest.post('/api/account/login',{headers:{Origin:'null'},data:{username:alice,password}})).status()).toBe(403);
   expect((await a.patch('/api/account/me',{data:{name:'Alice saved',avatarId:'penguin',outfit:{},bio:'Persistent bio'}})).ok()).toBe(true);
+  expect((await a.patch('/api/account/me',{data:{name:'Alice',avatarId:'penguin',outfit:{head:'penguin'}}})).status()).toBe(400);
   expect((await post(a,'/mail',{username:bob,subject:'Hello',body:'Private'})).status()).toBe(403);
   const reciprocal=await Promise.all([post(a,'/friends',{username:bob}),post(b,'/friends',{username:alice})]);
   expect(reciprocal.map(r=>r.status()).sort()).toEqual([200,409]);
@@ -65,6 +67,7 @@ test('accounts persist profiles; friend acceptance protects private mail and acc
   expect((await b.patch('/api/account/friends/'+id,{data:{}})).ok()).toBe(true);
   const mail=await(await post(a,'/mail',{username:bob,subject:'Hello',body:'Private body'})).json();
   expect((await guest.get('/api/account/mail')).status()).toBe(401);
+  expect((await guest.get('/api/account/online-friends')).status()).toBe(401);
   expect((await a.patch('/api/account/mail/'+mail.id,{data:{}})).status()).toBe(404);
   expect((await b.patch('/api/account/mail/'+mail.id,{data:{}})).ok()).toBe(true);
   expect((await post(a,'/access',{roomId:790,private:true})).status()).toBe(403);

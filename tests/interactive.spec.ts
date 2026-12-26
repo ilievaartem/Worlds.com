@@ -65,7 +65,9 @@ test('avatar selection persists, bookmarks navigate and animation controls toggl
 
 test('two independent browsers see avatars and exchange public and private room messages', async ({ browser, request }) => {
   test.setTimeout(90_000);
-  const first = await browser.newContext(), second = await browser.newContext(), third = await browser.newContext();
+  // Keep the three independent WebGL contexts within the software GPU budget.
+  const options={viewport:{width:960,height:680}};
+  const first = await browser.newContext(options), second = await browser.newContext(options), third = await browser.newContext(options);
   try {
     const alice = await first.newPage(), bob = await second.newPage(), carol = await third.newPage();
     await ready(alice); await profile(alice, 'Alice QA', 'penguin');

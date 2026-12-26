@@ -19,7 +19,7 @@ export class WorldRepository {
       const packet = await response.json() as WorldData;
       if (!packet.graph?.objects || !packet.models || packet.report?.worldFile !== world.id ||
           !world.rooms.every(roomId => packet.graph.objects[roomId]) ||
-          Object.values(packet.graph.objects).some(o => o.sourceWorldId !== world.id || !Number.isSafeInteger(o.id) ||
+          Object.entries(packet.graph.objects).some(([key,o]) => !o || key !== String(o.id) || o.sourceWorldId !== world.id || !Number.isSafeInteger(o.id) ||
             (this.data.graph.objects[o.id] && this.data.graph.objects[o.id].sourceWorldId !== world.id))) {
         throw new Error('Некоректний пакет світу: об’єкти або ідентифікатори не відповідають каталогу.');
       }

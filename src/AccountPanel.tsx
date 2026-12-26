@@ -11,6 +11,7 @@ export function AccountPanel({open,onClose,onIdentity}:{open:boolean;onClose:()=
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[friends,setFriends]=useState<any[]>([]),[mail,setMail]=useState<any[]>([]);
  const [target,setTarget]=useState(''),[subject,setSubject]=useState(''),[body,setBody]=useState(''),[bio,setBio]=useState('');
  const [room,setRoom]=useState(''),[allowUser,setAllowUser]=useState('');
+ const [friendName,setFriendName]=useState('');
  async function refresh(){setFriends(await accountApi('/friends'));setMail(await accountApi('/mail'));}
  useEffect(()=>{void accountApi('/me').then(value=>{setUser(value);if(value){setBio(value.bio);identity.current(value);}}).catch(e=>setError(e.message));},[]);
  useEffect(()=>{if(open){dialog.current?.showModal();if(user)void refresh().catch(e=>setError(e.message));}else dialog.current?.close();},[open,user?.id]);
@@ -30,9 +31,9 @@ export function AccountPanel({open,onClose,onIdentity}:{open:boolean;onClose:()=
     <p>Вигляд та ім’я зберігайте через меню «Персонаж». У чаті підтверджені акаунти позначені @логіном.</p>
     <label>Про себе<textarea data-testid="account-bio" maxLength={1000} value={bio} onChange={e=>setBio(e.target.value)}/></label>
     <button data-testid="account-save-bio" disabled={busy} onClick={()=>void run(async()=>{const current=await accountApi('/me');const value=await accountApi('/me','PATCH',{...current,bio});setUser(value);identity.current(value);})}>Зберегти опис</button>
-    <button data-testid="account-logout" disabled={busy} onClick={()=>void run(async()=>{await accountApi('/logout','POST');setUser(null);setFriends([]);setMail([]);identity.current(null);})}>Вийти</button>
-    <h2>Друзі</h2><form onSubmit={e=>{e.preventDefault();void run(async()=>{await accountApi('/friends','POST',{username:target});await refresh();});}}>
-     <label>Логін друга<input data-testid="friend-username" value={target} onChange={e=>setTarget(e.target.value)} required/></label><button data-testid="friend-send" disabled={busy}>Надіслати запит</button>
+    <button data-testid="account-logout" disabled={busy} onClick={()=>void run(async()=>{await accountApi('/logout','POST');setUser(null);setFriends([]);setMail([]);setBody('');setSubject('');setTarget('');setFriendName('');setRoom('');setAllowUser('');setBio('');identity.current(null);})}>Вийти</button>
+    <h2>Друзі</h2><form onSubmit={e=>{e.preventDefault();void run(async()=>{await accountApi('/friends','POST',{username:friendName.trim()});setFriendName('');await refresh();});}}>
+     <label>Логін друга<input data-testid="friend-username" value={friendName} onChange={e=>setFriendName(e.target.value)} required/></label><button data-testid="friend-send" disabled={busy}>Надіслати запит</button>
     </form>
     <ul data-testid="friend-list">{friends.map(f=><li key={f.id}>{f.senderId===user.id?f.recipient.username:f.sender.username} · {f.accepted?'Друзі':f.senderId===user.id?'Запит надіслано':'Вхідний запит'}
      {!f.accepted&&f.recipientId===user.id&&<button data-testid={'friend-accept-'+f.id} disabled={busy} onClick={()=>void run(async()=>{await accountApi('/friends/'+f.id,'PATCH');await refresh();})}>Прийняти</button>}

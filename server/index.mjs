@@ -1,4 +1,4 @@
-import { createServer } from 'node:http';
+import { createPlayer } from './player.ts';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer } from 'ws';
 import { SessionStore } from './session-store.mjs';
@@ -12,9 +12,16 @@ const world = JSON.parse(await readFile(new URL('../public/imported/world.json',
 const service = new RoomService(new SessionStore(), world);
 const accounts=new AccountService();
 const authenticated=new Map();
-const revoke=id=>{if(id==='*')for(const s of service.store.sessions.values())s.socket.close(4001,'Access changed');for(const [socket,value]of authenticated)if(id==='*'||value.userId===id)socket.close(4001,'Session changed');};
+const revoke=id=>{
+ if(id.startsWith('room:')){
+  for(const s of service.store.inRoom(Number(id.slice(5))))s.socket.close(4001,'Access changed');
+  return;
+ }
+ for(const [socket,value]of authenticated)if(value.userId===id)socket.close(4001,'Session changed');
+};
 const accountHttp=accountController(accounts,service,revoke);
-const server = createServer((req,res)=>{if(req.url?.startsWith('/api/account/'))void accountHttp(req,res);else httpController(service)(req,res);});
+const app = await createPlayer({account: accountHttp, rooms: httpController(service)});
+const server = app.getHttpServer();
 const sockets = new WebSocketServer({ server, path: '/ws', maxPayload: 8192, perMessageDeflate: false });
 sockets.on('connection', (socket,request) => {
  socket.alive=true;socket.on('pong',()=>{socket.alive=true;});
@@ -38,7 +45,7 @@ const heartbeat = setInterval(() => {
   for(const [socket,identity]of authenticated)void accounts.repo.sessions.findUnique({where:{token:identity.token}}).then(s=>{if(!s||s.expires<new Date())socket.close(4001,'Session expired');}).catch(()=>socket.close(1011,'Database unavailable'));
   sockets.clients.forEach(socket => { if (!socket.alive) socket.terminate(); else { socket.alive = false; socket.ping(); } });
 }, 30_000);
-server.listen(5174, '0.0.0.0', () => console.log('Worlds local room server: 5174'));
+await app.listen(5174, '0.0.0.0');
 let stopping = false;
 function shutdown() {
   if (stopping) return;
@@ -48,7 +55,7 @@ function shutdown() {
   const forceClose = setTimeout(() => sockets.clients.forEach(socket => socket.terminate()), 1500);
   forceClose.unref();
   sockets.close(() => clearTimeout(forceClose));
-  server.close();
+  void app.close();
 }
 process.on('SIGTERM', shutdown);
 process.on('SIGINT', shutdown);

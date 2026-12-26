@@ -1,6 +1,6 @@
-# Accounts and social features — v0.9
+# Accounts and social features — v0.10
 
-New application code uses React/TypeScript and Node/TypeScript. PostgreSQL and
+Both the Next.js export and the Vite client use the NestJS API. PostgreSQL and
 Prisma store accounts, password hashes, sessions, profiles, friendships, internal
 mail and room grants. Existing room-server JavaScript modules remain compatible.
 
@@ -30,6 +30,9 @@ Send a friend request by login. Only its recipient can accept it; either side
 can cancel/remove it. Reciprocal concurrent requests are serialized in the DB.
 Only accepted friends can send internal mail. Sent/incoming messages remain in
 PostgreSQL while the recipient is offline; recipients can mark them as read.
+The friends rail refreshes every 15 seconds. The server only discloses a live
+friend's room to accepted contacts allowed to enter that room. Select a friend
+to visit, or select a friend in the same room to address a whisper.
 Lists show the latest 200 friendship records and 100 messages. Use **Оновити
 друзів і пошту** to refresh. This is internal Worlds mail, not SMTP email.
 
@@ -46,7 +49,7 @@ room's numeric ID, make it private, and add/remove account logins from its allow
 list, or restore public access. IDs are available from `/api/rooms`.
 Administrators bypass room grants. Guests and ungranted accounts cannot join
 private online rooms, even with forged WebSocket messages. Access changes close
-live room sockets to recheck authorization.
+sockets in the affected room to recheck authorization.
 
 Room grants protect online presence and chat. Original imported world geometry
 is still publicly served static data, including previews/cached scenes; these

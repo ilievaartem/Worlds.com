@@ -38,6 +38,8 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
   }
 
   useEffect(() => {
+    displayedRoom.current = null;
+    setMessages([]); setPlayers([]); setSelfId(null); setDirectory(null); setError('');
     if (!enabled) return;
     let closed = false, reconnect: ReturnType<typeof setTimeout>;
     const connect = () => {
@@ -74,9 +76,10 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
           else if (value.type === 'error') setError(value.message);
         } catch { setError('Сервер надіслав некоректне повідомлення'); }
       };
-      client.onclose = () => {
+      client.onclose = event => {
         if (!current()) return;
         joinedRoom.current = null;
+        if (event.code === 4001) { displayedRoom.current = null; setMessages([]); }
         setStatus('Немає зв’язку. Перепідключення…'); setPlayers([]); setSelfId(null); setDirectory(null);
         reconnect = setTimeout(connect, 2000);
       };

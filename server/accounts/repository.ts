@@ -2,6 +2,12 @@ import {PrismaClient} from '@prisma/client';
 export const db = new PrismaClient();
 export const publicUser = {id:true,username:true,name:true,avatarId:true,outfit:true,bio:true,role:true} as const;
 export class AccountRepository {
+ async grantRoom(roomId:string,userId:string){
+  await db.$transaction([
+   db.privateRoom.upsert({where:{roomId},create:{roomId},update:{}}),
+   db.roomGrant.upsert({where:{roomId_userId:{roomId,userId}},create:{roomId,userId},update:{}})
+  ]);
+ }
  async requestFriend(senderId:string,recipientId:string){
   for(let retry=0;retry<3;retry++)try{return await db.$transaction(async tx=>{
    const exists=await tx.friendship.findFirst({where:{OR:[{senderId,recipientId},{senderId:recipientId,recipientId:senderId}]}});

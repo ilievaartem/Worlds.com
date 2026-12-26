@@ -60,6 +60,7 @@ export class RoomService {
     const outfit = this.outfit(avatarId,input.outfit);
     const session = current ?? { id: randomUUID(), socket, position: [0, 0, 0], yaw: 0, chatTimes: [] };
     session.name = clean(input.name, input.accountId?25:24) || `Гість-${session.id.slice(0, 4)}`;
+    session.accountId = input.accountId;
     if (session.avatarId !== avatarId) { session.gesture = null; session.gestureUntil = 0; }
     session.avatarId = avatarId; session.outfit = outfit;
     session.roomId = room.id;

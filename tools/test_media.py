@@ -79,7 +79,7 @@ class LegacyMediaTests(unittest.TestCase):
                 self.assertEqual(importer.issues[-1]['kind'],'texture-resolution')
 
     def test_original_truncated_sky_is_recovered_only_from_an_exact_archive_copy(self):
-        archive_path=Path('/cache/client.zip')
+        archive_path=Path('/input/client.zip') if Path('/input/client.zip').exists() else Path('/cache/client.zip')
         if not archive_path.exists():self.skipTest('Original archive cache unavailable')
         with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(archive_path) as archive:
             importer=Importer(archive,Path(directory))
@@ -148,7 +148,7 @@ class LegacyMediaTests(unittest.TestCase):
             unpack_lzh3(raw[:-2])
 
     def test_original_penguin_tiles_decode_as_images_without_invented_timing(self):
-        archive_path=Path('/cache/client.zip')
+        archive_path=Path('/input/client.zip') if Path('/input/client.zip').exists() else Path('/cache/client.zip')
         if not archive_path.exists():self.skipTest('Original archive cache unavailable')
         with tempfile.TemporaryDirectory() as directory, zipfile.ZipFile(archive_path) as archive:
             output=Path(directory);importer=Importer(archive,output)

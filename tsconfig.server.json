@@ -1,1 +1,8 @@
-{"compilerOptions":{"target":"ES2022","module":"NodeNext","moduleResolution":"NodeNext","strict":true,"skipLibCheck":true,"esModuleInterop":true,"noEmit":true,"types":["node"]},"include":["server/accounts/**/*.ts"]}
+{
+  "compilerOptions": {
+    "target":"ES2022", "module":"NodeNext", "moduleResolution":"NodeNext",
+    "strict":true, "skipLibCheck":true, "esModuleInterop":true, "noEmit":true,
+    "experimentalDecorators":true, "types":["node"]
+  },
+  "include":["server/**/*.ts"]
+}

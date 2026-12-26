@@ -38,6 +38,19 @@ class FormatTests(unittest.TestCase):
         self.assertTrue(sequence['infinite'])
         self.assertEqual(sequence['loopCount'], 2)
 
+    def test_archived_distribution_textures_only_use_local_assets(self):
+        source=io.BytesIO()
+        with zipfile.ZipFile(source,'w') as archive:
+            archive.writestr('worldplayer.exe/GroundZero/dtex/vendside2.cmp',b'vend')
+            archive.writestr('worldplayer.exe/PolyGram/tex/hhatwl1.cmp',b'panel')
+        with zipfile.ZipFile(source) as archive, tempfile.TemporaryDirectory() as directory:
+            importer=Importer(archive,Path(directory))
+            base='worldplayer.exe/Nbn'
+            url='http://www-static.us.worlds.net/3DCDup/GroundZero/dtex/vendside2.cmp'
+            self.assertEqual(importer.read(importer.resolve(url,base)),b'vend')
+            self.assertEqual(importer.read(importer.resolve('tex/hhatwl1.cmp',base)),b'panel')
+            self.assertIsNone(importer.resolve(url.replace('www-static.us.worlds.net','elsewhere.invalid'),base))
+
     def test_nested_content_is_read_in_place_and_cannot_escape_its_world(self):
         inner = io.BytesIO()
         with zipfile.ZipFile(inner, 'w') as bundle:

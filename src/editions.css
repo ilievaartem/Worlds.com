@@ -1,0 +1,132 @@
+.editions{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.editions button{display:grid;gap:6px;align-content:start;text-align:left;font:13px/1.45 Tahoma,sans-serif}
+.editions strong{font-size:16px}
+.classic .editions button{background:#ddd;color:#161616;border:2px outset #fff}
+.classic .editions button[aria-pressed=true]{background:#1414aa;color:white;border:2px inset #bbb}
+.avatar-motion-bar{flex-wrap:nowrap;overflow-x:auto;flex:none}
+.avatar-motion-bar button{flex:none}
+.chat-console:has(.avatar-motion-bar){min-height:150px}
+.classic-home{display:none}
+@media(min-width:901px){
+ .classic .chat-console{padding-left:88px;border-color:#393939}
+ .classic-home{display:grid;place-items:center;position:absolute;inset:0 auto 0 0;width:88px;background:black;border:1px outset #444;padding:3px}
+ .classic-home img{width:100%;height:auto;max-height:100%;object-fit:contain}
+ .classic .addressbar{min-height:21px;padding:0 2px}
+ .classic .menubar{background:linear-gradient(100deg,#1910ad,#3026ff 55%,#140d96);gap:0;padding:1px}
+ .classic .menubar button{justify-content:flex-end;min-height:16px;padding:1px 3px;text-align:right;font:bold 10px/1.2 Tahoma,sans-serif;text-shadow:1px 1px 1px #000;gap:5px}
+ .classic .menubar button::after{width:9px;height:9px;border:1px solid #060528;box-shadow:1px 1px 1px #796fff;background:radial-gradient(circle at 35% 32%,#ffa544,#8f2803 18%,#201934 39%,#03001e 68%)}
+ .classic .menubar button:hover{background:#090556}
+ .classic .online-users{background:repeating-linear-gradient(#352aff 0 5px,#150c9a 6px 8px)}
+ .classic .rail-map{background:#000;padding:0;color:white}
+ .classic .rail-map>span:last-child{display:block;background:var(--blue)}
+ .classic .transport{min-height:21px;padding:0 2px;overflow:auto;flex-wrap:nowrap}
+ .classic .transport button{min-height:19px;padding-block:0;flex:none}
+ .classic .statusbar{min-height:15px}
+ .classic .statusbar>*{padding-block:0}
+ .classic .view-caption{display:none}
+}
+.modern{--mint:#78f3d4;--ink:#0c141e;--line:#273846;--panel:#131e2a;color:#ecf4fa;background:var(--ink);font:14px/1.4 "Segoe UI",system-ui,sans-serif;border:0;color-scheme:dark;accent-color:var(--mint)}
+.modern button,.modern input,.modern select,.modern textarea{font-family:inherit;border:1px solid var(--line);border-radius:8px;color:#dce7f1;background:#1a2938;transition:background .16s,color .16s,border-color .16s}
+.modern button:hover:not(:disabled){background:#284258;color:white;border-color:#4f728b}
+.modern button[aria-pressed=true],.modern .room-active,.modern .room-active:hover{color:var(--mint);background:#193c3d;border:1px solid #357465}
+.modern button:focus-visible,.modern input:focus-visible,.modern select:focus-visible{outline:2px solid var(--mint)}
+.modern .titlebar{height:34px;background:var(--ink);border:0;padding:0 16px}
+.modern .app-title,.modern .title-secondary{color:#a7bacb;font-size:12px}
+.modern .version-tag{color:var(--mint);letter-spacing:.18em;font:600 11px/1.2 monospace}
+.modern .addressbar{padding:0 14px 9px;min-height:43px;background:var(--ink);border:0;gap:6px}
+.modern .address-value{font:13px/1.5 monospace;color:#71869b}
+.modern .address-value span{color:#b4c5d6}
+.modern .address-value strong{color:white;font-weight:600}
+.modern .addressbar button{height:32px;min-width:32px}
+.modern .focus-mode,.modern .rooms-toggle{padding:0 12px;font-size:12px}
+.modern .local-badge{color:var(--mint);font-size:12px}
+.modern .workspace{grid-template-columns:minmax(0,1fr) 248px;gap:12px;margin:0 14px}
+.modern .viewport{border:1px solid var(--line);border-radius:16px;background:#060c13;isolation:isolate}
+.modern .viewport canvas{filter:contrast(1.055) saturate(1.12);position:relative;z-index:-1}
+.modern .viewport::after{content:"";position:absolute;inset:0;box-shadow:inset 0 -35px 90px #03142b44;pointer-events:none}
+.modern .view-caption{top:16px;left:16px;gap:10px;border:1px solid #d5faff30;background:#071321cc;backdrop-filter:blur(12px);padding:9px 14px;border-radius:12px;font:600 16px/1.3 "Segoe UI",sans-serif;max-width:85%;overflow-wrap:anywhere}
+.modern .caption-mark{display:block;border:0;background:var(--mint);box-shadow:0 0 12px #80ffe0;border-radius:50%}
+.modern .caption-sub{display:block;font:11px monospace;color:#c5d9de}
+.modern .sidebar,.modern .chat-console{background:var(--panel);border:1px solid var(--line);border-radius:14px;scrollbar-color:#476076 transparent}
+.modern .sidebar{padding:10px;gap:8px}
+.modern .menubar{display:grid;grid-template-columns:1fr 1fr;gap:5px;border:0;background:none;padding:0}
+.modern .menubar button{font:500 12px/1.25 "Segoe UI",system-ui,sans-serif;min-height:34px;padding:6px 8px}
+.modern .menubar button::after{display:none}
+.modern .menubar [data-testid=settings],.modern .menubar [data-testid=worlds]{color:var(--mint)}
+.modern .self-profile{order:-1;min-height:44px;font-size:14px;gap:10px;border:0}
+.modern .self-profile button{color:var(--mint);font-size:20px;background:none;border:0}
+.modern .search-label{margin:0}
+.modern .search-label input{min-height:36px;font-size:13px;padding:8px 11px}
+.modern input::placeholder{color:#96aabc}
+.modern .room-list{flex:1 0 106px;scrollbar-color:#476076 transparent;padding:0}
+.modern .room-list button{font-size:13px;padding:6px 10px;border-color:transparent;min-height:33px;background:transparent}
+.modern .room-list .room-active{background:#1b3d42;color:var(--mint)}
+.modern .room-icon{display:inline;color:#77c9bf}
+.modern .online-users{background:none;flex:none;border:0;font-size:13px}
+.modern .online-users summary,.modern .online-users ul{padding:7px;background:var(--ink);border-radius:7px;color:#b9cedf;font-size:13px}
+.modern .rail-map{display:flex;align-items:center;justify-content:center;gap:12px;background:#0b141f;color:var(--mint);min-height:52px;font:600 13px monospace}
+.modern .rail-map-crop{width:66px}
+.modern .import-summary{display:none}
+.modern .transport{background:none;min-height:44px;flex-wrap:nowrap;overflow:auto;gap:5px;padding:5px 0}
+.modern .transport button{flex:none;min-height:31px;font-size:12px;padding:4px 8px}
+.modern .direction-pad button{min-width:30px}
+.modern .chat-resize{height:5px;border:0;background:linear-gradient(#516373,#516373) center/50px 2px no-repeat}
+.modern .chat-console{color:#c6d6e5;min-height:132px}
+.modern .chat-console:has(.avatar-motion-bar){min-height:166px}
+.modern .console-title,.modern .chat-form,.modern .avatar-motion-bar{background:transparent;padding:5px 9px;border:0;gap:6px;flex-wrap:nowrap;overflow:auto;flex-shrink:0}
+.modern .console-title button,.modern .avatar-motion-bar button{white-space:nowrap;min-height:26px;font-size:12px;line-height:1.3;padding:4px 9px}
+.modern .console-tabs,.modern .gesture-buttons{gap:4px;flex:none}
+.modern .chat-messages,.modern .console-lines{font:13px/1.5 "Segoe UI",sans-serif;background:transparent;color:#e4edf8;padding:3px 12px}
+.modern .chat-empty,.modern .chat-time{color:#9cb1c7}
+.modern .chat-messages strong,.modern .log-prefix,.modern .chat-private{color:var(--mint)}
+.modern .chat-error,.modern [role=alert]{color:#ffb598}
+.modern .chat-form>*{min-height:34px;font-size:13px;padding:6px 9px}
+.modern .chat-form [type=submit]{background:var(--mint);color:#082e32;font-weight:600}
+.modern .statusbar{color:#95aaba;background:transparent;padding:4px 14px;font:11px/1.3 monospace}
+.modern .statusbar>*{border:0;background:none}
+.modern dialog{background:var(--panel);border:1px solid #42576b;border-radius:18px;color:#e6eff9;box-shadow:0 16px 70px #0008}
+.modern dialog[open]{animation:arrive .16s ease-out}
+.modern dialog::backdrop{background:#020811a8;backdrop-filter:blur(5px)}
+.modern .dialog-title{padding:14px 20px;background:var(--ink);color:white}
+.modern .dialog-title h1{font-size:19px}
+.modern .dialog-title button{width:32px;height:32px}
+.modern .dialog-body{background:var(--panel);color:#d5e0ec;font:14px/1.5 "Segoe UI",system-ui,sans-serif}
+.modern .dialog-body :is(h2,h3,a,strong){color:var(--mint)}
+.modern .dialog-body :is(.world-card,.report-grid>div,.dialog-note,.wardrobe-options,.avatar-preview,.key-guide dt){background:#101a25;border-color:var(--line);color:#d3e2f0}
+.modern .dialog-body :is(button,input,textarea,select){background-color:#1a2938;color:#e7f2ff;border:1px solid #3a5267;border-radius:8px}
+.modern .dialog-body button[aria-pressed=true]{background:#16413e;border-color:var(--mint)}
+.modern .dialog-body :is(small,button span,.world-card p,.report-grid span,.issue-list span,.wardrobe-note){color:#afc3d6}
+.modern .editions button{padding:14px}
+.modern .settings-panel input[type=range]{accent-color:var(--mint)}
+.modern.immersive .workspace{grid-template-columns:1fr}
+.modern.immersive :is(.sidebar,.chat-console,.chat-resize,.transport,.statusbar,.titlebar){display:none}
+.modern.immersive .addressbar{padding:6px 14px}
+.modern.immersive .viewport{margin-bottom:12px}
+@keyframes arrive{from{opacity:0;transform:translateY(8px)}}
+@media(max-width:900px){
+ .modern .workspace{grid-template-columns:1fr;margin:0 6px}
+ .modern .sidebar{display:none}
+ .modern .sidebar.sidebar-open{display:flex;position:absolute;inset:0 0 0 auto;width:min(295px,92vw);z-index:8;box-shadow:-10px 0 35px #000a}
+ .modern .addressbar{padding:4px 6px;flex-wrap:nowrap}
+ .modern .titlebar{display:none}
+ .modern .addressbar .local-badge,.modern .caption-sub,.modern .address-value{display:none}
+ .modern .focus-mode{margin-left:auto}
+ .modern .transport button,.modern .menubar button{min-height:40px}
+ .modern .chat-form select{max-width:74px}
+ .modern .chat-form>*{padding:4px;font-size:12px}
+ .modern .console-title{max-width:100%}
+ .modern .gesture-buttons{max-width:none}
+ .modern .view-caption{left:10px;top:10px;font-size:14px}
+}
+@media(max-width:480px){.editions{grid-template-columns:1fr}.modern .editions button{padding:10px}}
+@media(prefers-reduced-motion:reduce){.modern *{animation:none!important;transition:none!important}}
+.friend-rail{display:flex;flex-direction:column;max-height:150px;overflow:auto;flex:none}
+.friend-rail button{overflow-wrap:anywhere;min-height:23px}
+.classic .friend-rail button{font:10px Tahoma,sans-serif;background:#19199d;color:white;border:1px outset #5656ef}
+.classic .friend-rail button:first-child{background:#ffffc8;color:#12123e;text-transform:uppercase;font-size:9px;min-height:17px}
+.modern .friend-rail button{padding:7px;font-size:13px;text-align:left;color:var(--mint)}
+.modern .chat-messages .chat-action{color:#c7c4f7}
+.modern .chat-messages .chat-private{color:#f2caff}
+.modern .travel-stick{display:none;position:absolute;bottom:18px;left:18px;z-index:2;touch-action:none;width:108px;height:108px;align-items:center;justify-content:center;border:1px solid #d5faff80;border-radius:50%;background:#07182262;box-shadow:inset 0 0 16px #0f182590;user-select:none}
+.travel-stick span{width:39px;height:39px;border-radius:50%;background:#aef7e4ba;border:2px solid #dcfff6;transform:translate(var(--stick-x,0px),var(--stick-y,0px));pointer-events:none}
+@media(pointer:coarse),(max-width:650px){.modern .travel-stick{display:flex}}
