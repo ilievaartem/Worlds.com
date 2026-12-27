@@ -8,7 +8,7 @@ test('change editions in place, move, persist, use mobile drawer and return to c
   const ui=(name:string)=>page.getByTestId(name);
   const view=ui('viewport');
   await page.setViewportSize({width:1366,height:768});
-  await page.goto('/');
+  await page.goto('/?play=1');
   await expect(ui('current-room')).toHaveText('Reception');
   await expect(view).toHaveAttribute('data-assets-ready','true');
   await expect(ui('connection-status')).toHaveText('Онлайн');
@@ -33,7 +33,8 @@ test('change editions in place, move, persist, use mobile drawer and return to c
   await page.keyboard.up('KeyD');
   await expect(view).toHaveAttribute('data-self-avatar-clip','idle');
   await ui('focus-mode').click();await expect(ui('chat-input')).toBeHidden();
-  await ui('focus-mode').click();await expect(ui('chat-input')).toBeVisible();
+  await ui('focus-mode').click();await ui('toggle-chat').click();await expect(ui('chat-input')).toBeVisible();
+  await ui('toggle-rooms').click();
   await ui('room-search').fill('ChatHall');await ui('room-ChatHall').click();
   await expect(ui('current-room')).toHaveText('ChatHall');
   await expect(view).toHaveAttribute('data-portal-views',/[1-9]/);

@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 async function ready(page: Page) {
-  await page.goto('/');
+  await page.goto('/?play=1');
   await expect(page.getByTestId('current-room')).toHaveText('Reception');
   await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready', 'true');
   await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');

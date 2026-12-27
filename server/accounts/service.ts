@@ -1,9 +1,31 @@
 import {randomBytes,scrypt as derive,timingSafeEqual,createHash} from 'node:crypto';
 import {promisify} from 'node:util';
 import {AccountRepository,publicUser} from './repository.js';
+import {validWorld} from '../../src/studioModel.js';
 const scrypt=promisify(derive);
 export class HttpError extends Error {constructor(public status:number,message:string){super(message);}}
 export class AccountService {
+ async studio(user:{id:string;role:string},method:string,input:{version:number;document:unknown}){
+  if(!['ADMIN','CREATOR'].includes(user.role))throw new HttpError(403,'Потрібні права автора');
+  if(method==='GET')return await this.repo.draft(user.id)??{version:0};
+  if(!Number.isSafeInteger(input.version)||input.version<0||!validWorld(input.document))throw new HttpError(400,'Некоректний проєкт');
+  if(!await this.repo.saveDraft(user.id,input.version,input.document))throw new HttpError(409,'Чернетку змінено. Експортуйте копію та відкрийте редактор знову.');
+  return {version:input.version+1};
+ }
+ async moderate(user:{id:string;role:string},method:string,input:{action:string;username:string;reason:string},revoke:(id:string)=>void){
+  const staff=['ADMIN','MODERATOR'].includes(user.role);
+  if(!staff&&(method==='GET'||input.action!=='report'))throw new HttpError(403,'Недостатньо прав');
+  if(method==='GET')return this.repo.events();
+  const {action,reason,username}=input;
+  if(!['mute','unmute','kick','report'].includes(action)||typeof username!=='string'||typeof reason!=='string'||!reason.trim()||reason.length>300)
+    throw new HttpError(400,'Вкажіть користувача й причину');
+  const target=await this.repo.users.findUnique({where:{username:username.trim().toLowerCase()}});
+  if(!target||target.id===user.id)throw new HttpError(400,'Перевірте логін');
+  if(action!=='report'&&['ADMIN','MODERATOR'].includes(target.role))throw new HttpError(403,'Захищена роль');
+  await this.repo.moderation(user.id,target.id,action,reason.trim());
+  if(action!=='report')revoke(target.id);
+  return {ok:true};
+ }
  constructor(public repo=new AccountRepository()){}
  hash(token:string){return createHash('sha256').update(token).digest('hex');}
  async current(cookie='') {

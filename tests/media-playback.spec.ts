@@ -22,7 +22,7 @@ async function mediaScene(page:Page, directional=false, flipped=false) {
 }
 
 test('duration boundaries and finite image loops retain their original timing',async({page})=>{
-  await page.goto('/');
+  await page.goto('/?play=1');
   const frames=await page.evaluate(async()=>{
     const {textureFrame}=await import('/src/textureAnimation.ts');
     const seq={frames:['a','b','c'],durations:[70,210,130],loop:2,format:'GIF'};

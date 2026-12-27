@@ -151,7 +151,7 @@ test('changing the local avatar keeps received whispers and /me sends an action'
   try {
     const alice = await first.newPage(), bob = await second.newPage();
     for (const [page, name] of [[alice, 'Action Alice'], [bob, 'Action Bob']] as const) {
-      await page.goto('/'); await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
+      await page.goto('/?play=1'); await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
       await page.getByTestId('avatar').click(); await page.getByTestId('profile-name-input').fill(name); await page.getByTestId('save-profile').click();
     }
     await alice.getByTestId('online-users-toggle').click(); await alice.getByTestId('whisper-Action Bob').click();

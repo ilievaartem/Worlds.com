@@ -1,3 +1,4 @@
+import {Moderation} from './Moderation';
 import {useEffect,useRef,useState} from 'react';
 import type {AvatarOutfit} from './types';
 export type Account={id:string;username:string;name:string;avatarId:string;outfit:AvatarOutfit;bio:string;role:string};
@@ -27,6 +28,7 @@ export function AccountPanel({open,onClose,onIdentity}:{open:boolean;onClose:()=
     <label>Пароль<input data-testid="account-password" type="password" autoComplete="current-password" required minLength={10} maxLength={128} value={password} onChange={e=>setPassword(e.target.value)}/></label>
     <button data-testid="account-login" disabled={busy}>Увійти</button> <button type="button" data-testid="account-register" disabled={busy} onClick={()=>void run(()=>auth('register'))}>Зареєструватися</button>
    </form>:<>
+    <Moderation key={user.id} role={user.role}/>
     <p data-testid="account-identity">@{user.username} · {user.role==='ADMIN'?'Адміністратор':'Користувач'}</p>
     <p>Вигляд та ім’я зберігайте через меню «Персонаж». У чаті підтверджені акаунти позначені @логіном.</p>
     <label>Про себе<textarea data-testid="account-bio" maxLength={1000} value={bio} onChange={e=>setBio(e.target.value)}/></label>

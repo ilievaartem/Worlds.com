@@ -9,6 +9,8 @@ export function accountController(accounts:AccountService,world:any,revoke:(id:s
   try{
    const allowed:Record<string,string[]>={'/register':['POST'],'/login':['POST'],'/logout':['POST'],'/me':['GET','PATCH'],'/friends':['GET','POST'],'/mail':['GET','POST'],'/access':['POST'],'/room-access':['GET']};
    allowed['/online-friends']=['GET'];
+   allowed['/moderation']=['GET','POST'];
+   allowed['/studio']=['GET','POST'];
    const methods=allowed[path]??(path.startsWith('/friends/')?['PATCH','DELETE']:path.startsWith('/mail/')?['PATCH']:[]);
    if(!methods.includes(method))throw new HttpError(405,'Метод не дозволений');
    if(method!=='GET'){
@@ -33,6 +35,10 @@ export function accountController(accounts:AccountService,world:any,revoke:(id:s
    }else if(path==='/me'){
     if(method==='GET')body=await accounts.me(session);
     else {body=await accounts.profile(accounts.require(session),input,world);revoke(session!.userId);}
+   }else if(path==='/studio'){
+    body=await accounts.studio(accounts.require(session),method,input);
+   }else if(path==='/moderation'){
+    body=await accounts.moderate(accounts.require(session),method,input,revoke);
    }else if(path==='/online-friends'){
     body=await accounts.onlineFriends(accounts.require(session),world.store.sessions.values());
    }else if(path==='/room-access'){

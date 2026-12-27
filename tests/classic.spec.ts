@@ -1,6 +1,6 @@
 import {test,expect} from '@playwright/test';
 test('classic chrome, third person preset and compact yellow chat remain usable',async({page})=>{
-  await page.goto('/');await expect(page.getByTestId('current-room')).toHaveText('Reception');
+  await page.goto('/?play=1');await expect(page.getByTestId('current-room')).toHaveText('Reception');
   await page.getByTestId('classic-view').click();
   await expect(page.getByTestId('camera-mode')).toHaveAttribute('aria-pressed','true');
   const rail=await page.locator('.sidebar').boundingBox();expect(rail!.width).toBe(112);
@@ -12,7 +12,7 @@ test('classic chrome, third person preset and compact yellow chat remain usable'
 });
 
 test('right rail menu stays inside the rail and leaves chat and viewport unobstructed',async({page})=>{
-  await page.setViewportSize({width:1024,height:600});await page.goto('/');
+  await page.setViewportSize({width:1024,height:600});await page.goto('/?play=1');
   await expect(page.getByTestId('current-room')).toHaveText('Reception');
   const boxes=await page.locator('.sidebar,.menubar,.viewport').evaluateAll(nodes=>nodes.map(n=>{const r=n.getBoundingClientRect();return {x:r.x,y:r.y,right:r.right,bottom:r.bottom};}));
   const [viewport,rail,menu]=boxes;
@@ -27,7 +27,7 @@ test('right rail menu stays inside the rail and leaves chat and viewport unobstr
 });
 
 test('mobile menu, room search and chat remain reachable without page overflow',async({page})=>{
-  await page.setViewportSize({width:390,height:844});await page.goto('/');
+  await page.setViewportSize({width:390,height:844});await page.goto('/?play=1');
   await expect(page.getByTestId('current-room')).toHaveText('Reception');
   await page.getByTestId('toggle-rooms').click();
   await page.getByTestId('room-search').fill('ChatHall');await page.getByTestId('room-ChatHall').click();

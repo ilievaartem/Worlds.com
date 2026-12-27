@@ -38,7 +38,7 @@ export default defineConfig({
     },
   },
   resolve: { dedupe: ['react', 'react-dom'] },
-  optimizeDeps: { include: ['react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'three'] },
+  optimizeDeps: { include: ['react', 'react-dom/client', 'react/jsx-runtime', 'react/jsx-dev-runtime', 'three','three/examples/jsm/controls/OrbitControls.js'] },
   build: {
     rollupOptions: {
       output: {

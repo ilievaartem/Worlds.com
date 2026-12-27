@@ -46,7 +46,7 @@ test('all six original models render with joints; original animations change bon
 test('wardrobe preview saves appearance, loads a real self avatar, persists after reload, and supports original poses',async({page})=>{
   test.setTimeout(150000);
   const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
-  await page.goto('/');
+  await page.goto('/?play=1');
   await expect(page.getByTestId('world-canvas')).toBeVisible({timeout:60000});
   await page.getByTestId('avatar').click();await page.getByTestId('select-avatar-3d-tre').click();
   await expect(page.getByTestId('avatar-preview')).toHaveAttribute('data-joints','16',{timeout:30000});

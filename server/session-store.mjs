@@ -1,4 +1,4 @@
-// In-memory DAL. History is intentionally ephemeral; no account database.
+// Live presence and an in-memory history fallback for standalone tests.
 export class SessionStore {
   sessions = new Map();
   histories = new Map();

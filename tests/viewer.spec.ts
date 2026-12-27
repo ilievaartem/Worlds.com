@@ -1,7 +1,7 @@
 import { test, expect, type Page } from '@playwright/test';
 
 async function ready(page: Page) {
-  await page.goto('/');
+  await page.goto('/?play=1');
   await expect(page.getByTestId('current-room')).toHaveText('Reception');
   await expect(page.getByTestId('world-canvas')).toBeVisible();
   await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready', 'true');
@@ -123,7 +123,7 @@ test('small viewport fits, room drawer works and held movement stops on release'
 
 test('missing import shows actionable instructions and retry recovers', async ({ page }) => {
   await page.route('**/imported/world.json', route => route.fulfill({ status: 404, body: 'missing' }));
-  await page.goto('/');
+  await page.goto('/?play=1');
   await expect(page.getByRole('heading', { name: 'Потрібні ресурси світу' })).toBeVisible();
   await expect(page.getByText('docker compose --profile tools run --rm importer', { exact: true })).toBeVisible();
   await page.unroute('**/imported/world.json');

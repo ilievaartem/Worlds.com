@@ -5,7 +5,7 @@ test('two browsers accept friendship and exchange durable internal mail through 
  try{
   for(const [context,username]of [[first,a],[second,b]] as const)expect((await context.request.post(baseURL+'/api/account/register',{data:{username,password}})).ok()).toBe(true);
   const alice=await first.newPage(),bob=await second.newPage();
-  for(const page of [alice,bob]){await page.goto(baseURL!);await page.getByTestId('account-open').click();}
+  for(const page of [alice,bob]){await page.goto(baseURL+'/?play=1');await page.getByTestId('account-open').click();}
   await alice.getByTestId('friend-username').fill(b);await alice.getByTestId('friend-send').click();
   await expect(alice.getByTestId('friend-list')).toContainText('Запит надіслано');
   await bob.getByTestId('social-refresh').click();await bob.getByRole('button',{name:'Прийняти',exact:true}).click();
@@ -18,7 +18,7 @@ test('two browsers accept friendship and exchange durable internal mail through 
  }finally{await first.close();await second.close();}
 });
 test('browser registration and login restore the persistent identity',async({page})=>{
- await page.goto('/');await page.getByTestId('account-open').click();
+ await page.goto('/?play=1');await page.getByTestId('account-open').click();
  const name='ui_'+Date.now().toString(36);
  await page.getByTestId('account-username').fill(name);await page.getByTestId('account-password').fill('browser-test-password');
  await page.getByTestId('account-register').click();await expect(page.getByTestId('account-identity')).toContainText('@'+name);
@@ -31,7 +31,7 @@ test('browser registration and login restore the persistent identity',async({pag
 });
 
 test('websocket identity uses the cookie and logout revokes the connection',async({page,request})=>{
- const username='ws_'+Date.now().toString(36);await page.goto('/');
+ const username='ws_'+Date.now().toString(36);await page.goto('/?play=1');
  await page.request.post('/api/account/register',{data:{username,password:'socket-test-password'}});
  const rooms=await(await request.get('/api/rooms')).json(),roomId=rooms.rooms[0].id;
  const identity=await page.evaluate(async roomId=>new Promise(resolve=>{

@@ -5,7 +5,7 @@ const directory='artifacts/player-v08',base=process.env.BASE_URL??'http://127.0.
 await mkdir(directory,{recursive:true});
 const browser=await chromium.launch({args:['--enable-unsafe-swiftshader','--use-angle=swiftshader']});
 const errors=[],assets=[],shots=[];
-async function capture(name,width,height,query='',flight=false){
+async function capture(name,width,height,query='?play=1',flight=false){
  const context=await browser.newContext({viewport:{width,height},deviceScaleFactor:1});
  const page=await context.newPage();
  page.on('pageerror',e=>errors.push({name,error:e.message}));

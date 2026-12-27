@@ -2,6 +2,23 @@ import {PrismaClient} from '@prisma/client';
 export const db = new PrismaClient();
 export const publicUser = {id:true,username:true,name:true,avatarId:true,outfit:true,bio:true,role:true} as const;
 export class AccountRepository {
+ async moderation(actor:string,target:string,action:string,reason:string){
+   const event=db.staffEvent.create({data:{actor,target,action,reason}});
+   if(action==='report')return event;
+   await db.$transaction([event,action==='kick'?db.session.deleteMany({where:{userId:target}}):
+     db.user.update({where:{id:target},data:{muted:action==='mute'}})]);
+ }
+ async events(){
+   const events=await db.staffEvent.findMany({orderBy:{at:'desc'},take:50});
+   const users=await db.user.findMany({where:{id:{in:events.flatMap(e=>[e.actor,e.target])}},select:{id:true,username:true}});
+   const names=new Map(users.map(u=>[u.id,u.username]));
+   return events.map(e=>({...e,actor:names.get(e.actor),target:names.get(e.target)}));
+ }
+ draft(ownerId:string){return db.studioDraft.findUnique({where:{ownerId}});}
+ async saveDraft(ownerId:string,version:number,document:import('../../src/studioModel.js').StudioWorld){
+   if(version===0)return (await db.studioDraft.createMany({data:[{ownerId,document}],skipDuplicates:true})).count;
+   return (await db.studioDraft.updateMany({where:{ownerId,version},data:{version:{increment:1},document}})).count;
+ }
  async grantRoom(roomId:string,userId:string){
   await db.$transaction([
    db.privateRoom.upsert({where:{roomId},create:{roomId},update:{}}),

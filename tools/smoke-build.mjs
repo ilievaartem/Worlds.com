@@ -8,7 +8,7 @@ try{
  const page=await browser.newPage({viewport:{width:1366,height:768}});
  page.on('pageerror',e=>errors.push(e.message));
  page.on('response',r=>{if(r.status()>=400)errors.push(`${r.status()} ${r.url()}`);});
- await page.goto('http://127.0.0.1:5175/');
+ await page.goto('http://127.0.0.1:5175/?play=1');
  await expect(page.getByTestId('current-room')).toHaveText('Reception');
  await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready','true');
  await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');

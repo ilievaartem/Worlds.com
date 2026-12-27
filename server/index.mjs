@@ -1,4 +1,5 @@
 import { createPlayer } from './player.ts';
+import {history,appendPost} from './history.ts';
 import { readFile } from 'node:fs/promises';
 import { WebSocketServer } from 'ws';
 import { SessionStore } from './session-store.mjs';
@@ -10,9 +11,12 @@ import {allowedOrigin} from './accounts/origin.ts';
 
 const world = JSON.parse(await readFile(new URL('../public/imported/world.json', import.meta.url), 'utf8'));
 const service = new RoomService(new SessionStore(), world);
+service.persist=appendPost;
 const accounts=new AccountService();
 const authenticated=new Map();
+let accessRevision=0;
 const revoke=id=>{
+ accessRevision++;
  if(id.startsWith('room:')){
   for(const s of service.store.inRoom(Number(id.slice(5))))s.socket.close(4001,'Access changed');
   return;
@@ -28,12 +32,20 @@ sockets.on('connection', (socket,request) => {
  const origin=request.headers.origin;
  if(!allowedOrigin(origin,request.headers.host)){socket.close(1008,'Origin rejected');return;}
  socketController(service,socket,async input=>{
+  const revision=accessRevision;
   const session=await accounts.current(request.headers.cookie);
   if(request.headers.cookie?.includes('worlds_session=')&&!session)throw new Error('Сесія завершилася. Увійдіть знову');
   if(!await accounts.canEnter(session?.user,input.roomId))throw new Error('Немає доступу до приватної кімнати');
-  if(session){authenticated.set(socket,{userId:session.userId,token:session.token});return {...input,name:'@'+session.user.username,avatarId:session.user.avatarId,outfit:session.user.outfit,accountId:session.user.id};}
+  const room=service.rooms.find(r=>r.id===input.roomId);
+  if(!room)throw new Error('Невідома кімната');
+  const restricted=await accounts.repo.rooms.findUnique({where:{roomId:String(room.id)}});
+  const channel=JSON.stringify([room.worldId,room.name,room.id,!!restricted]);
+  const posts=await history(channel);
+  if(revision!==accessRevision){socket.close(4001,'Access changed');throw new Error('Access changed');}
+  if(socket.readyState!==1)throw new Error('Disconnected');
+  if(session){authenticated.set(socket,{userId:session.userId,token:session.token});return {...input,channel,posts,muted:session.user.muted,name:'@'+session.user.username,avatarId:session.user.avatarId,outfit:session.user.outfit,accountId:session.user.id};}
   // @ is reserved for authenticated identity; guests cannot impersonate it.
-  return {...input,accountId:undefined,name:typeof input.name==='string'?input.name.normalize('NFKC').replaceAll('@',''):input.name};
+  return {...input,channel,posts,muted:false,accountId:undefined,name:typeof input.name==='string'?input.name.normalize('NFKC').replaceAll('@',''):input.name};
  });
  socket.on('close',()=>authenticated.delete(socket));
 });

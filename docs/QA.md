@@ -1,3 +1,5 @@
+[Перевірки нового меню та режимів гри](QA-v1.md)
+
 # QA inventory
 
 The first inventory and results below describe v0.1. Current v0.7 checks and

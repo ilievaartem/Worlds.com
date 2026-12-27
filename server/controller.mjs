@@ -27,9 +27,9 @@ export function socketController(service, socket, authorize = async input => inp
       const input = JSON.parse(raw.toString());
       if (!input || typeof input !== 'object' || Array.isArray(input)) throw new Error('Некоректне повідомлення');
       if (input.type === 'join') { const safe=await authorize(input);if(socket.readyState===1) session = service.join(socket, session, safe); }
-      else service.message(session, input);
+      else if(socket.readyState===1)await service.message(session, input);
     } catch (error) {
-      if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'error', message: error.message }));
+      if (socket.readyState === 1) socket.send(JSON.stringify({ type: 'error', message: error.name==='Error'?error.message:'Не вдалося обробити запит' }));
     }
   }).finally(()=>{pending--;}); });
   socket.on('error', () => {});

@@ -1,10 +1,12 @@
 import type { LegacyObject } from './types';
 
-type Entry = { audio: HTMLAudioElement; action: LegacyObject; remaining: number; gain: number };
+type Entry = { source?:MediaElementAudioSourceNode; pan?:StereoPannerNode; audio: HTMLAudioElement; action: LegacyObject; remaining: number; gain: number };
 const clamp = (value: number | undefined, fallback: number) => Number.isFinite(value) ? Math.min(1, Math.max(0, value!)) : fallback;
 
 /** Local audio only; finite sounds never accumulate while muted. */
 export class LegacyAudio {
+  private context?:AudioContext;
+  private yaw=0;
   private sounds = new Map<number, Entry>();
   private listener = { x: 0, y: 0, z: 0 };
   private blockedNotice = false;
@@ -58,15 +60,26 @@ export class LegacyAudio {
       const limit = entry.action.stopDistance ?? 1000;
       if (Number.isFinite(limit) && limit > 0) entry.gain = Math.max(0, 1 - distance / limit);
     }
+    if(position&&entry.pan&&position.every(Number.isFinite)){
+      const dx=position[0]-this.listener.x,dz=position[2]-this.listener.z;
+      const pan=(dx*Math.cos(this.yaw)-dz*Math.sin(this.yaw))/Math.max(1,Math.hypot(dx,dz));
+      entry.pan.pan.setTargetAtTime(Math.max(-1,Math.min(1,pan)),entry.pan.context.currentTime,.04);
+    }
     entry.audio.volume = clamp(entry.action.volume, 1) * this.volume * entry.gain;
   }
   /** Logical player position, including in third-person view. */
-  update(position: { x: number; y: number; z: number }) {
+  update(position: { x: number; y: number; z: number },yaw=0) {
+    this.yaw=yaw;
     if (![position.x, position.y, position.z].every(Number.isFinite)) return;
     this.listener = { x: position.x, y: position.y, z: position.z };
     for (const entry of this.sounds.values()) this.gain(entry);
   }
   private start(id: number, entry: Entry) {
+    if(this.context&&!entry.source&&entry.action.sourcePosition){
+      entry.source=this.context.createMediaElementSource(entry.audio);
+      entry.pan=this.context.createStereoPanner();
+      entry.source.connect(entry.pan).connect(this.context.destination);
+    }
     void entry.audio.play().catch(() => {
       if (this.sounds.get(id) !== entry) return;
       if (!entry.audio.loop) this.remove(id, entry);
@@ -74,11 +87,16 @@ export class LegacyAudio {
     });
   }
   private remove(id: number, entry: Entry) {
+    entry.source?.disconnect();entry.pan?.disconnect();
     entry.audio.pause(); entry.audio.onended = null; entry.audio.onerror = null;
     entry.audio.removeAttribute('src'); entry.audio.load();
     if (this.sounds.get(id) === entry) this.sounds.delete(id);
   }
   configure(enabled: boolean, volume: number) {
+    if(enabled&&typeof AudioContext!=='undefined'){
+      this.context??=new AudioContext();
+      if(this.context.state==='suspended')void this.context.resume().catch(()=>this.status('Натисніть для дозволу звуку'));
+    }
     const wasEnabled = this.enabled;
     this.enabled = enabled; this.volume = clamp(volume, .5);
     if (enabled && !wasEnabled) this.blockedNotice = false;
@@ -90,6 +108,7 @@ export class LegacyAudio {
       } else if (entry.audio.paused) this.start(id, entry);
     }
   }
+  dispose(){this.clear();void this.context?.close()}
   clear() {
     for (const [id, entry] of this.sounds) this.remove(id, entry);
     this.blockedNotice = false;

@@ -1,7 +1,8 @@
+import {useVoice} from './useVoice';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { AvatarOutfit, ChatMessage, PlayerState, ViewStats } from './types';
 
-export type ConnectedPlayer = PlayerState & { away?: boolean; typing?: boolean };
+export type ConnectedPlayer = PlayerState & { voice?:boolean; away?: boolean; typing?: boolean };
 export type RoomChatMessage = ChatMessage & { roomId: number; kind?: 'say' | 'action'; recipientName?: string };
 export interface RoomDirectory {
   online: number;
@@ -68,6 +69,10 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
             if (pose.roomId === undefined || pose.roomId === value.self.roomId) {
               client.send(JSON.stringify({ type: 'pose', roomId: value.self.roomId, position: pose.position, yaw: pose.yaw ?? 0 }));
             }
+          } else if(value.type==='voice-denied'){
+            currentVoice.current.stop();setError('Голосовий канал недоступний або заповнений');
+          } else if(value.type==='signal'&&value.roomId===latest.current.roomId&&joinedRoom.current===value.roomId){
+            void currentVoice.current.receive(value);
           } else if (value.type === 'presence' && value.roomId === latest.current.roomId && joinedRoom.current === value.roomId) {
             setPlayers(value.players);
           } else if (value.type === 'chat' && value.message.roomId === latest.current.roomId && joinedRoom.current === value.message.roomId) {
@@ -113,6 +118,8 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
     if ('type' in value && (value.type === 'chat' || value.type === 'action')) typingActive.current = false;
     setError(''); return true;
   }, []);
+  const voice=useVoice(roomId,selfId,players,stats,send);
+  const currentVoice=useRef(voice);currentVoice.current=voice;
   const action = (text: string) => send({ type: 'action', text });
   const chat = (text: string, to?: string) => {
     const input = text.trim();
@@ -146,7 +153,7 @@ export function useRoomConnection(roomId: number | null, name: string, avatarId:
     if (!active && !typingActive.current) return;
     if (send({ type: 'typing', typing: active })) { lastTyping.current = now; typingActive.current = active; }
   };
-  return { status, players, messages, selfId, directory, error, chat, action, typing,
+  return { voice, status, players, messages, selfId, directory, error, chat, action, typing,
     clearMessages: () => setMessages([]),
     typingPlayers: players.filter(player => player.id !== selfId && player.typing).map(player => player.id),
     isAway: players.some(player => player.id === selfId && player.away),

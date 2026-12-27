@@ -1,4 +1,10 @@
 node_modules
+.env
+.env.*
+cache
+*.zip
+*.key
+*.pem
 dist
 client/.next
 client/out

@@ -22,6 +22,30 @@ model User {
  sentMail Mail[] @relation("from")
  receivedMail Mail[] @relation("to")
  grants RoomGrant[]
+ muted Boolean @default(false)
+ draft StudioDraft?
+}
+model RoomPost {
+ id String @id
+ room String
+ at DateTime @default(now())
+ payload Json
+ @@index([room,at])
+}
+model StaffEvent {
+ id String @id @default(uuid())
+ actor String
+ target String
+ action String
+ reason String
+ at DateTime @default(now())
+ @@index([at])
+}
+model StudioDraft {
+ ownerId String @id
+ owner User @relation(fields:[ownerId], references:[id], onDelete:Cascade)
+ version Int @default(1)
+ document Json
 }
 model Session {
  token String @id

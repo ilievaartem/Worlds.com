@@ -27,7 +27,7 @@ export class RoomService {
   }
   public(session) {
     const { id, name, avatarId, roomId, position, yaw, gesture, gestureUntil, gestureStarted, outfit = {} } = session;
-    return { id, name, avatarId, roomId, position, yaw, gesture, gestureUntil,
+    return { voice:!!session.voice, id, name, avatarId, roomId, position, yaw, gesture, gestureUntil,
       gestureStarted, outfit, away: Boolean(session.away), typing: !session.away && (session.typingUntil ?? 0) > Date.now() };
   }
   send(session, value) {
@@ -37,19 +37,29 @@ export class RoomService {
   presence(roomId) {
     this.broadcast(roomId, { type: 'presence', roomId, players: this.store.inRoom(roomId).map(s => this.public(s)) });
   }
-  summary() { return this.rooms.map(r => ({ ...r, online: this.store.inRoom(r.id).length })); }
-  worldSummary() { return this.worlds.map(w => ({ id: w.id, name: w.name, roomCount: w.rooms.length,
-    online: w.rooms.reduce((count, id) => count + this.store.inRoom(id).length, 0) })); }
-  directory() {
+  occupancy() {
     const counts = new Map();
     for (const session of this.store.sessions.values()) counts.set(session.roomId, (counts.get(session.roomId) ?? 0) + 1);
+    return counts;
+  }
+  summary() {
+    const counts=this.occupancy();
+    return this.rooms.map(r => ({ ...r, online: counts.get(r.id) ?? 0 }));
+  }
+  worldSummary(counts=this.occupancy()) { return this.worlds.map(w => ({ id: w.id, name: w.name, roomCount: w.rooms.length,
+    online: w.rooms.reduce((count, id) => count + (counts.get(id)??0), 0) })); }
+  directory() {
+    const counts=this.occupancy();
     return { online: this.store.sessions.size,
       rooms: this.roomDirectory.map(room => ({ ...room, online: counts.get(room.id) ?? 0 })),
-      worlds: this.worldSummary() };
+      worlds: this.worldSummary(counts) };
   }
   directoryChanged() {
-    const value = { type: 'directory', directory: this.directory() };
-    this.store.sessions.forEach(session => this.send(session, value));
+    if(!this.store.sessions.size)return;
+    const packet=JSON.stringify({type:'directory',directory:this.directory()});
+    for(const {socket} of this.store.sessions.values()){
+      if(socket.readyState===1&&!(socket.bufferedAmount>2_000_000))socket.send(packet);
+    }
   }
   join(socket, current, input) {
     const room = this.rooms.find(r => r.id === input.roomId);
@@ -61,12 +71,15 @@ export class RoomService {
     const session = current ?? { id: randomUUID(), socket, position: [0, 0, 0], yaw: 0, chatTimes: [] };
     session.name = clean(input.name, input.accountId?25:24) || `Гість-${session.id.slice(0, 4)}`;
     session.accountId = input.accountId;
+    session.channel=input.channel;
+    session.muted=input.muted;
+    if(changedRoom||session.muted)session.voice=false;
     if (session.avatarId !== avatarId) { session.gesture = null; session.gestureUntil = 0; }
     session.avatarId = avatarId; session.outfit = outfit;
     session.roomId = room.id;
     if (changedRoom) { session.position = [0, 0, 0]; session.gesture = null; session.typingUntil = 0; session.lastPose = 0; }
     this.store.save(session);
-    this.send(session, { type: 'joined', self: this.public(session), history: this.store.history(room.id), requestId: input.requestId });
+    this.send(session, { type: 'joined', self: this.public(session), history: input.posts??this.store.history(room.id), requestId: input.requestId });
     if (changedRoom && oldRoom !== undefined) this.presence(oldRoom);
     this.presence(room.id);
     // Counts change on travel, joins and leave; never broadcast private chat in the directory.
@@ -79,13 +92,24 @@ export class RoomService {
       if (input.type === 'pose' || input.type === 'typing') return; // A delayed frame from the previous room.
       throw new Error('Кімната змінилася. Дочекайтеся переходу та повторіть повідомлення.');
     }
-    if (input.type === 'pose') {
+    if(input.type==='voice'){
+      session.voice=input.enabled===true&&!session.muted&&this.store.inRoom(session.roomId).filter(s=>s.voice&&s!==session).length<6;
+      if(input.enabled&&!session.voice)this.send(session,{type:'voice-denied'});
+      this.presence(session.roomId);
+    }else if(input.type==='signal'){
+      const peer=this.store.sessions.get(input.to);
+      const d=input.description;
+      if(!session.voice||!peer?.voice||peer===session||peer.roomId!==session.roomId||peer.channel!==session.channel||
+        !['offer','answer'].includes(d?.type)||typeof d.sdp!=='string'||d.sdp.length>6500)return;
+      this.send(peer,{type:'signal',roomId:session.roomId,from:session.id,description:{type:d.type,sdp:d.sdp}});
+    }else if (input.type === 'pose') {
       if (!Array.isArray(input.position) || input.position.length !== 3 || !input.position.every(v => Number.isFinite(v) && Math.abs(v) < 10_000_000) || !Number.isFinite(input.yaw)) throw new Error('Некоректні координати');
       if (Date.now() - (session.lastPose ?? 0) < 45) return;
       session.lastPose = Date.now();
       session.position = input.position;
       session.yaw = input.yaw;
     } else if (input.type === 'chat' || input.type === 'action') {
+      if(session.muted)throw new Error('Чат обмежено модератором');
       const text = clean(input.text, 500);
       if (!text) throw new Error('Порожнє повідомлення');
       if (input.to !== undefined && input.to !== null && typeof input.to !== 'string') throw new Error('Некоректний адресат');
@@ -118,6 +142,9 @@ export class RoomService {
         this.send(session, { type: 'chat', message });
         if (recipient !== session) this.send(recipient, { type: 'chat', message });
       } else {
+        if(this.persist)return this.persist(session.channel,message).then(()=>{
+          for(const peer of this.store.inRoom(message.roomId))if(peer.channel===session.channel)this.send(peer,{type:'chat',message});
+        });
         this.store.append(session.roomId, message);
         this.broadcast(session.roomId, { type: 'chat', message });
       }

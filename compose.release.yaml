@@ -1,0 +1,44 @@
+name: worlds-release
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: worlds
+      POSTGRES_USER: worlds
+      POSTGRES_PASSWORD: ${RELEASE_DB_PASSWORD:?Set a unique URL-safe password}
+    volumes: [database:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "worlds"]
+      interval: 5s
+      retries: 12
+  game:
+    build:
+      context: .
+      dockerfile: Dockerfile.release
+    init: true
+    environment:
+      PUBLIC_ORIGIN: https://${SITE:-localhost}:8443
+      COOKIE_SECURE: "true"
+      DATABASE_URL: postgresql://worlds:${RELEASE_DB_PASSWORD:?Missing password}@db:5432/worlds
+    volumes: [./public/imported:/app/public/imported:ro]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "node","-e","fetch('http://127.0.0.1:5174/api/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 10s
+      retries: 8
+  proxy:
+    image: caddy:2-alpine
+    environment:
+      SITE: ${SITE:-localhost}
+    ports: ["127.0.0.1:8443:443"]
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - certificates:/data
+    depends_on:
+      game:
+        condition: service_healthy
+volumes:
+  database:
+  certificates:

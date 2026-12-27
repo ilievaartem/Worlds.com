@@ -64,7 +64,7 @@ The PostgreSQL port is not published to the host. Compose credentials are for
 local development. For an HTTPS deployment set `PUBLIC_ORIGIN` to the exact
 site origin and `COOKIE_SECURE=true`; configure production database credentials
 and backups separately. Password recovery, external email verification, 2FA and
-administrative moderation are not included in this release.
+timed bans are not included in this release.
 
 ## Checks
 
@@ -77,3 +77,26 @@ docker compose exec -T realtime npx tsx tools/check-account-access.ts
 The last check creates temporary test accounts and briefly makes an unused
 public room private, verifies real PostgreSQL/HTTP/WebSocket authorization, then
 removes those test accounts and restores public access.
+
+## Role management and drafts
+
+Assign a role to a local test account with one of these commands.
+
+```powershell
+docker compose exec realtime npm run account:admin -- existing_login CREATOR
+docker compose exec realtime npm run account:admin -- existing_login MODERATOR
+docker compose exec realtime npm run account:admin -- existing_login USER
+```
+
+Refresh after changes. ADMIN and CREATOR can use WorldsShaper in the launcher.
+Each gets one private PostgreSQL draft with up to 10 rooms and 50 objects per
+room subject to a 23 KB save limit. Use manual save, or export JSON locally.
+Saving with an outdated version returns HTTP 409. This draft format is
+independent of the original .world files. Editing the imported rooms,
+public hosting and collaborative editing remain pending.
+
+Users can report a login in the account dialog. ADMIN and MODERATOR can
+inspect the most recent 50 reports and actions, mute or unmute registered
+players and terminate their sessions. A mute applies to room chat and voice.
+It does not cover guests or internal mail. The ledger currently retains
+records until deletion by a database administrator.
