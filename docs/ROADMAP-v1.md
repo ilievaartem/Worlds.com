@@ -95,3 +95,8 @@ docker compose -f compose.qa.yaml up --abort-on-container-exit --exit-code-from 
 - [x] Limit Low preset canvas pixels and portal resolution. Split slow movement frames into bounded collision steps, integrate acceleration over time and reset elapsed time on tab visibility changes.
 - [x] Client and server type checks, production Next build and 26 focused Playwright checks passed on the final revision. The private alpha rejected anonymous requests to four routes. A browser with the invite loaded the Low preset and connected to Reception.
 - [ ] Profile Reception on a physical integrated GPU. Compare longer movement traces with [the short software samples](PERFORMANCE-REPORT.md). Review the requested video technique when the clip is available.
+
+### Camera visibility checkpoint
+
+- [x] Reviewed the Alt Video Reel and added per-instance camera culling for large Modern Low architecture batches. Both TypeScript checks and 28 focused tests passed. See the [turn comparison](PERFORMANCE-REPORT.md).
+- [ ] Repeat on physical integrated graphics, including sustained camera turns and mirror-heavy locations. No sustained FPS gain confirmed yet.

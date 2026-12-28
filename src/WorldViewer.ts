@@ -35,9 +35,11 @@ type Callbacks = {
   external?: (url: string) => void;
 };
 import {ExpeditionSky} from './ExpeditionSky';
+import {architectureVisibility} from './ArchitectureVisibility';
 import {architecture,releaseArchitecture} from './ExpeditionArchitecture';
 
 type RoomScene = {
+  updateStructure?: (camera:THREE.Camera)=>void;
   source:LegacyObject;
   scene: THREE.Scene; root: THREE.Group; background: THREE.Scene; backgroundRoot: THREE.Group;
   nodes: Map<number, THREE.Object3D>; meshes: THREE.Mesh[]; portals: THREE.Mesh[]; colliders: THREE.Mesh[];
@@ -471,6 +473,7 @@ export class WorldViewer {
 
   private reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
   private prepareView(view: RoomScene, camera: THREE.Camera) {
+    view.updateStructure?.(camera);
     if(this.modern&&view.source.name==='CLUB'){
       const light=view.scene.getObjectByName('expedition-structure')?.userData.clubLight;
       if(light&&this.avatarAnimationsEnabled&&!this.reducedMotion.matches)light.uniforms.phase.value=performance.now()*.0012;
@@ -1138,8 +1141,19 @@ export class WorldViewer {
     this.refreshSky(view);
     for(const mesh of view.meshes)this.finishes.apply(mesh,this.get(mesh.userData.node?.material),this.modern,this.anisotropy(),this.quality==='high');
     this.finishes.wireframe(this.wireframe);
-    if(!this.modern)releaseArchitecture(view.scene);
-    else if(!view.scene.getObjectByName('expedition-structure'))view.scene.add(architecture(view.source,view.portals));
+    const compact=this.modern&&this.quality==='low';
+    let structure=view.scene.getObjectByName('expedition-structure');
+    if(structure&&(!this.modern||structure.userData.compact!==compact)){
+      releaseArchitecture(view.scene);
+      view.updateStructure=undefined;
+      structure=undefined;
+    }
+    if(this.modern&&!structure){
+      structure=architecture(view.source,view.portals);
+      structure.userData.compact=compact;
+      view.scene.add(structure);
+      if(compact)view.updateStructure=architectureVisibility(structure);
+    }
     for(const mirror of view.meshes)if(mirror instanceof LegacyMirror){
       const size=!this.modern?512:this.quality==='high'?768:this.quality==='low'?256:512;
       mirror.getRenderTarget().setSize(size,size);

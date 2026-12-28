@@ -87,3 +87,18 @@ Each cell is one short sample of browser animation frame callbacks over at least
 | Reception | 21.5 / 133.3 | 21.5 / 83.3 | 20.0 / 99.9 | 55 |
 
 The main 3D buffer has a 360,000 pixel cap at most 0.75 device scale. The full 1280 × 720 case drops from 960 × 540 to 800 × 450. Text and controls retain their original resolution. Portal targets have smaller width limits. Both scenes passed the non-black frame check without reported errors. Reception still needs longer runs on integrated graphics because its average dipped in the last run despite a shorter P95. Profile its geometry and portal draws before reducing resolution further.
+
+## Camera visibility on Modern Low
+
+The [Alt Video Reel](https://www.instagram.com/reel/DhWdBsGq4rO/) shows shelf visibility changing with camera direction in the overhead view. It does not establish which algorithm the author used. Worlds uses camera frustum tests on individual static architectural instances inside batches of at least 64. The main view, mirror and portal passes each supply their own camera. Shadows on High, gameplay objects and collision meshes keep their existing paths.
+
+In isolated Docker QA, Chromium 141 with SwiftShader, 1280 × 720, Reception, Paul in Alpine, the same browser turned the camera 360° in 90 steps of 4° per run. Each run warmed up for 10 frames. The test switched the compaction condition in the QA browser only. Triangle counts are from the main renderer pass, excluding earlier portal passes.
+
+| Run | Compaction | Mean triangles | FPS | P95 ms |
+| --- | --- | ---: | ---: | ---: |
+| 1 | Off | 18,032 | 21.52 | 100 |
+| 2 | On | 10,520 | 19.50 | 100 |
+| 3 | On | 10,520 | 21.18 | 100 |
+| 4 | Off | 18,032 | 18.56 | 100 |
+
+This reduces submitted triangles by 41.7% during the turn. FPS ranges overlap and P95 is unchanged. An earlier stationary sample fell from 20.7 to 15.1 FPS in Reception during overlapping QA work. The control room ChatHall also slowed from 31.9 to 27.0 FPS with its triangle count unchanged. Verify sustained performance and power use on integrated graphics before extending this beyond Low.
