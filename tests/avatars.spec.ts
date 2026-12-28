@@ -91,6 +91,18 @@ test('two browsers see real peer rigs, wardrobe replacements, synchronized gestu
     await expect.poll(peer).toEqual(expect.objectContaining({bones:16,upper:'3d-simon'}));
     await b.evaluate(()=>(window as any).send({type:'emote',gesture:'common_a_wave'}));await expect.poll(peer).toEqual(expect.objectContaining({clip:'common_a_wave'}));
     await a.screenshot({path:'artifacts/avatar-peer-wave.png'});
+    await b.evaluate(()=>{const w=window as any;w.send({type:'emote',gesture:null});w.send({type:'away',away:true})});
+    await expect.poll(peer).toEqual(expect.objectContaining({clip:'snooze'}));
+    const signs=()=>a.evaluate(()=>{const viewer=(window as any).viewer;
+      const group=[...viewer.peers.values()].find((g:any)=>g.userData.name==='Peer 1') as any;
+      return group?.userData.sleep?.visible?group.userData.sleep.children.length:0;});
+    await expect.poll(signs).toBe(3);
+    await a.screenshot({path:'artifacts/avatar-peer-away.png'});
+    await a.evaluate(()=>(window as any).viewer.setModern(true));
+    await expect.poll(signs).toBe(2);
+    await b.evaluate(()=>(window as any).send({type:'away',away:false}));
+    await expect.poll(peer).toEqual(expect.objectContaining({clip:'common_a_wait'}));
+    await expect.poll(signs).toBe(0);
     await b.close();await expect.poll(()=>a.evaluate(()=>[...(window as any).viewer.peers.values()].some((group:any)=>group.userData.name==='Peer 1'))).toBe(false);
   }finally{await Promise.all(contexts.map(c=>c.close()));}
 });

@@ -46,6 +46,27 @@ function panel(kind:Finish){
 export class ExpeditionMaterials{
  private materials=new Map<string,T.MeshStandardMaterial|T.MeshLambertMaterial>();
  private maps=new Map<Finish,T.Texture>();
+ private packed=new Map<Finish,T.DataTexture>();
+ private surface(kind:Finish,map:T.Texture){
+   const existing=this.packed.get(kind);
+   if(existing)return existing;
+   const canvas=map.image as HTMLCanvasElement;
+   const pixels=canvas.getContext('2d')!.getImageData(0,0,512,512).data;
+   const data=new Uint8Array(pixels.length);
+   for(let i=0;i<data.length;i+=4){
+     const shade=pixels[i+1]/255;
+     data[i]=Math.round(140*shade); // bump
+     data[i+1]=Math.round(245-102*shade); // roughness
+     data[i+2]=Math.round(85+144*shade); // metallic
+     data[i+3]=255;
+   }
+   const texture=new T.DataTexture(data,512,512);
+   texture.wrapS=texture.wrapT=T.RepeatWrapping;
+   texture.magFilter=T.LinearFilter;texture.minFilter=T.LinearMipmapLinearFilter;
+   texture.generateMipmaps=true;texture.needsUpdate=true;
+   this.packed.set(kind,texture);
+   return texture;
+ }
  apply(mesh:T.Mesh,source:LegacyObject|undefined,enabled:boolean,anisotropy:number,physical:boolean){
    const original=mesh.userData.originalFinish as T.MeshBasicMaterial|undefined;
    if(original){
@@ -62,6 +83,8 @@ export class ExpeditionMaterials{
    if(map.anisotropy!==anisotropy){map.anisotropy=anisotropy;map.needsUpdate=true}
    const key=kind+base.side+String(physical);
    if(!this.materials.has(key))this.materials.set(key,physical?new T.MeshStandardMaterial({
+     roughnessMap:this.surface(kind,map),metalnessMap:this.surface(kind,map),
+     bumpMap:this.surface(kind,map),bumpScale:.38,
      map,side:base.side,roughness:kind==='deck'?.46:.72,metalness:kind==='deck'?.19:.08,
      emissive:kind==='roof'?0x26231c:0x06090b
    }):new T.MeshLambertMaterial({map,side:base.side,emissive:0x0c1016}));
@@ -69,5 +92,5 @@ export class ExpeditionMaterials{
    mesh.material=this.materials.get(key)!;
  }
  wireframe(value:boolean){this.materials.forEach(m=>m.wireframe=value)}
- dispose(){this.materials.forEach(m=>m.dispose());this.maps.forEach(t=>t.dispose())}
+ dispose(){this.materials.forEach(m=>m.dispose());this.maps.forEach(t=>t.dispose());this.packed.forEach(t=>t.dispose())}
 }

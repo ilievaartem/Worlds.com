@@ -1,0 +1,50 @@
+import {test,expect} from '@playwright/test';
+import {RoomService} from '../server/room-service.mjs';
+
+test('inactivity, DND, connection and gesture clocks are independent',()=>{
+ const messages:any[]=[];
+ const store={sessions:new Map(),save(s:any){this.sessions.set(s.id,s)},inRoom(room:number){return [...this.sessions.values()].filter(s=>s.roomId===room)},history(){return []},remove(id:string){this.sessions.delete(id)}};
+ const server=new RoomService(store,{rooms:[{id:1},{id:2}],avatars:[{id:'p',kind:'skeletal'}]});
+ server.thresholds=[60,180,300];
+ const socket={readyState:1,send:(m:string)=>messages.push(JSON.parse(m))};
+ const join={name:'A',roomId:1,avatarId:'p',outfit:{suit:'polar',accent:'#1122FF',boots:'ember',pack:'none',trousers:'alpine'}};
+ const s=server.join(socket,null,join);
+ expect(server.public(s).outfit.accent).toBe('#1122FF');
+ expect(()=>server.join(socket,s,{...join,roomId:2,outfit:{accent:'red'}})).toThrow();
+ expect(()=>server.outfit('p',{suit:'polar',pack:'unavailable'})).toThrow();
+ expect(server.public(s).outfit).toEqual(join.outfit);
+ expect(s.roomId).toBe(1);
+ server.message(s,{type:'emote',gesture:'dance',loop:true,speed:1.25});
+ const start=s.gestureStarted;
+ const pose={type:'pose',roomId:1,position:[0,0,120],yaw:0};
+ server.message(s,{...pose,crouch:1});
+ expect(server.public(s).crouch).toBe(1);
+ expect(()=>server.message(s,{...pose,crouch:3})).toThrow();
+ expect(()=>server.message(s,{type:'emote',gesture:'dance',speed:-2})).toThrow();
+ server.join(socket,s,{...join,roomId:2});
+ expect(server.public(s)).toMatchObject({gesture:'dance',gestureLoop:true,gestureStarted:start,gestureSpeed:1.25});
+ const late=server.join(socket,null,{...join,name:'B',roomId:2});
+ expect(messages.filter(m=>m.type==='presence').at(-1).players[0].gestureStarted).toBe(start);
+ server.join(socket,late,{...join,restricted:true});
+ expect(server.directory().online).toBe(1);
+ expect(server.summary()[0].online).toBe(0);
+ expect(server.directory().worlds[0].online).toBe(1);
+ server.leave(late);
+ for(const [seconds,state] of [[0,'active'],[60,'idle'],[180,'away'],[300,'afk']] as const){
+   s.activeAt=Date.now()-seconds*1000;
+   server.presence(2);
+   expect(server.public(s).presence).toBe(state);
+ }
+ const n=messages.length;
+ for(let i=0;i<20;i++)server.presence(2);
+ expect(messages).toHaveLength(n);
+ server.message(s,{type:'activity'});
+ expect(server.public(s).away).toBe(false);
+ server.message(s,{type:'away',mode:'dnd',away:false});
+ server.message(s,{type:'activity'});
+ expect(server.public(s).presence).toBe('dnd');
+ server.message(s,{type:'away',mode:'back',away:false});
+ expect(server.public(s).presence).toBe('active');
+ server.leave(s);
+ expect(server.lastPresence.size).toBe(0);
+});

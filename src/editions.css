@@ -88,7 +88,7 @@
 .modern dialog[open]{animation:arrive .16s ease-out}
 .modern dialog::backdrop{background:#020811a8;backdrop-filter:blur(5px)}
 .modern .dialog-title{padding:14px 20px;background:var(--ink);color:white}
-.modern .dialog-title h1{font-size:19px}
+.modern .dialog-title :is(h1,h2){font-size:19px}
 .modern .dialog-title button{width:32px;height:32px}
 .modern .dialog-body{background:var(--panel);color:#d5e0ec;font:14px/1.5 "Segoe UI",system-ui,sans-serif}
 .modern .dialog-body :is(h2,h3,a,strong){color:var(--mint)}

@@ -1,0 +1,46 @@
+name: worlds-private-alpha
+services:
+  db:
+    image: postgres:17-bookworm
+    environment:
+      POSTGRES_DB: worlds
+      POSTGRES_USER: worlds
+      POSTGRES_PASSWORD: ${ALPHA_DB_PASSWORD:?Missing alpha database password}
+    volumes: [alpha_data:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL","pg_isready -U worlds"]
+      interval: 3s
+      retries: 20
+  game:
+    build:
+      context: .
+      dockerfile: Dockerfile.release
+    init: true
+    environment:
+      PUBLIC_ORIGIN: https://${ALPHA_HOST:-localhost}
+      COOKIE_SECURE: "true"
+      DATABASE_URL: postgresql://worlds:${ALPHA_DB_PASSWORD}@db:5432/worlds
+    volumes: [./public/imported:/app/public/imported:ro]
+    depends_on:
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD","node","-e","fetch('http://127.0.0.1:5174/api/health').then(r=>process.exit(r.ok?0:1))"]
+      interval: 5s
+      retries: 15
+  gate:
+    profiles: [share]
+    image: caddy:2-alpine
+    volumes:
+      - ./deploy/Alpha.Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./.env.alpha-gate:/etc/caddy/alpha-users:ro
+    depends_on:
+      game:
+        condition: service_healthy
+  tunnel:
+    profiles: [share]
+    image: cloudflare/cloudflared@sha256:1984c699f48667554b8249e4f4953bf3d217ec20a9f6974a3770fb79712087e4
+    command: ["tunnel","--no-autoupdate","--protocol","http2","--url","http://gate:8080"]
+    depends_on: [gate]
+volumes:
+  alpha_data:

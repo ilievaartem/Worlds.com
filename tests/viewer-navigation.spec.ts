@@ -2,12 +2,13 @@ import { test, expect, type Page } from '@playwright/test';
 
 /** Small synthetic rooms isolate navigation regressions from the large archive.
  * This is test data only; the app continues to render the imported original. */
-async function fixture(page: Page, options: { wall?: boolean; door?: boolean; portal?: boolean } = {}) {
+async function fixture(page: Page, options: { canopy?:boolean; wall?: boolean; door?: boolean; portal?: boolean } = {}) {
   page.on('pageerror', error => console.error(`Navigation fixture: ${error.message}`));
   const matrix = (sx = 1, sy = 1, sz = 1, x = 0, y = 0, z = 0) => [sx,0,0,0,0,sy,0,0,0,0,sz,0,x,y,z,1];
   const objects: Record<number, unknown> = {
-    1: { id:1, type:'Room', name:'Fixture', children:[2, ...(options.wall ? [3] : []), ...(options.door || options.portal ? [20] : [])], spawn:10 },
+    1: { id:1, type:'Room', name:'Fixture', children:[2, ...(options.canopy?[4]:[]), ...(options.wall ? [3] : []), ...(options.door || options.portal ? [20] : [])], spawn:10 },
     2: { id:2, type:'RectPatch', flags:3, matrix:matrix(1,1,1,-1000,-1000,0), xDim:2000, yDim:2000, heights:[0,0,0,0] },
+    4: { id:4,type:'RectPatch',flags:3,matrix:matrix(1,1,1,-120,70,111),xDim:240,yDim:200,heights:[0,0,0,0] },
     3: { id:3, type:'Rect', flags:3, matrix:matrix(1000,1,500,-500,-150,0) },
     10:{ id:10, type:'Point3', xyz:[0,0,120] },
     20:{ id:20, type:options.door?'AnimatingDoor':'Portal', flags:3, name:'Door', matrix:matrix(400,1,300,-200,0,0), farRoom:'Other', farPortal:30, start:21, end:22, perFrame:100 },
@@ -30,6 +31,55 @@ async function fixture(page: Page, options: { wall?: boolean; door?: boolean; po
   await expect(page.getByTestId('fixture')).toHaveAttribute('data-assets-ready','true');
   await expect(page.getByTestId('world-canvas')).toBeVisible();
 }
+
+test('crouch passes under a low canopy and only stands after clearing it',async({page})=>{
+  await fixture(page,{canopy:true});
+  await page.evaluate(()=>{
+    const v=(window as any).viewer;
+    v.setModern(true);v.setPose([0,0,120],0,0);v.focus();
+  });
+  const y=()=>page.evaluate(()=>(window as any).viewer.getPose().position[1]);
+  await page.keyboard.down('w');
+  await expect.poll(y).toBeGreaterThan(30);
+  await page.waitForTimeout(300);
+  expect(await y()).toBeLessThan(71);
+  await page.keyboard.down('z');
+  await expect.poll(y,{intervals:[50,100]}).toBeGreaterThan(110);
+  await page.keyboard.up('w');await page.keyboard.up('z');
+  await page.waitForTimeout(350);
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-crouched','true');
+  await page.keyboard.down('w');
+  await expect.poll(y).toBeGreaterThan(300);
+  await page.keyboard.up('w');
+  await expect(page.getByTestId('fixture')).toHaveAttribute('data-crouched','false');
+});
+
+test('hold interaction offers separate sensors and rejects stale out-of-reach choices',async({page})=>{
+  await fixture(page,{wall:true});
+  await page.evaluate(()=>{
+    const v=(window as any).viewer;
+    const o=v.data.graph.objects;
+    o[3].handlers=[101,102];
+    o[101]={id:101,type:'ClickSensor',actions:[111]};
+    o[102]={id:102,type:'ClickSensor',actions:[112]};
+    o[111]={id:111,name:'Read'};o[112]={id:112,name:'Listen'};
+    v.callbacks.choose=(items:unknown[])=>{v.options=items};
+    v.runtime.trigger=(ids:number[])=>{v.activated=ids};
+    v.setModern(true);v.setCameraMode('first');v.setPose([0,-290,120],0,0);v.focus();
+  });
+  await page.keyboard.down('e');
+  await expect.poll(()=>page.evaluate(()=>(window as any).viewer.options?.length)).toBe(2);
+  await page.keyboard.up('e');
+  const result=await page.evaluate(()=>{
+    const v=(window as any).viewer;
+    v.options[0].run();
+    const first=v.activated;
+    v.setPose([0,-850,120],0,0);
+    v.options[1].run();
+    return [first,v.activated];
+  });
+  expect(result).toEqual([[111],[111]]);
+});
 
 test('a missing paired portal never resolves to an unnamed background object', async ({page}) => {
   await fixture(page, { portal: true });
@@ -304,4 +354,35 @@ test('cancelled pointer dragging stops changing the view and stopping movement r
   const stopped=await page.evaluate(() => (window as any).viewer.getPose());
   await page.waitForTimeout(120);
   expect(await page.evaluate(() => (window as any).viewer.getPose())).toEqual(stopped);
+});
+
+test('walking through a portal keeps movement and clears it on blur',async({page})=>{
+ await fixture(page,{portal:true});
+ await page.evaluate(()=>{
+   const v=(window as any).viewer;
+   v.setModern(true);v.setPose([0,-20,120],0,0);v.focus();
+ });
+ await page.waitForTimeout(410);
+ await page.keyboard.down('w');
+ await expect.poll(()=>page.evaluate(()=>(window as any).viewer.currentRoomId)).toBe(40);
+ expect(await page.evaluate(()=>(window as any).viewer.keys.has('KeyW'))).toBe(true);
+ await page.evaluate(()=>window.dispatchEvent(new Event('blur')));
+ expect(await page.evaluate(()=>(window as any).viewer.keys.size)).toBe(0);
+ await page.keyboard.up('w');
+});
+
+test('classic click and modern interact select the same visible player',async({page})=>{
+ await fixture(page);
+ await page.evaluate(()=>{
+   const w=window as any,v=w.viewer;
+   v.callbacks.player=(id:string)=>w.selected=id;
+   v.setPose([0,0,120],0,0);
+   v.setPeers([{id:'b',name:'Bob',roomId:1,avatarId:'one',position:[0,200,120],yaw:0}],null);
+   v.focus();
+ });
+ await page.getByTestId('world-canvas').click({position:{x:450,y:300}});
+ await expect.poll(()=>page.evaluate(()=>(window as any).selected)).toBe('b');
+ await page.evaluate(()=>{const w=window as any;w.selected='';w.viewer.setModern(true);w.viewer.focus()});
+ await page.keyboard.press('e');
+ await expect.poll(()=>page.evaluate(()=>(window as any).selected)).toBe('b');
 });

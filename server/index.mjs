@@ -43,9 +43,9 @@ sockets.on('connection', (socket,request) => {
   const posts=await history(channel);
   if(revision!==accessRevision){socket.close(4001,'Access changed');throw new Error('Access changed');}
   if(socket.readyState!==1)throw new Error('Disconnected');
-  if(session){authenticated.set(socket,{userId:session.userId,token:session.token});return {...input,channel,posts,muted:session.user.muted,name:'@'+session.user.username,avatarId:session.user.avatarId,outfit:session.user.outfit,accountId:session.user.id};}
+  if(session){authenticated.set(socket,{userId:session.userId,token:session.token});return {...input,restricted:!!restricted,channel,posts,muted:session.user.muted,name:'@'+session.user.username,avatarId:session.user.avatarId,outfit:session.user.outfit,accountId:session.user.id};}
   // @ is reserved for authenticated identity; guests cannot impersonate it.
-  return {...input,channel,posts,muted:false,accountId:undefined,name:typeof input.name==='string'?input.name.normalize('NFKC').replaceAll('@',''):input.name};
+  return {...input,restricted:!!restricted,channel,posts,muted:false,accountId:undefined,name:typeof input.name==='string'?input.name.normalize('NFKC').replaceAll('@',''):input.name};
  });
  socket.on('close',()=>authenticated.delete(socket));
 });

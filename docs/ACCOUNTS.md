@@ -80,6 +80,19 @@ removes those test accounts and restores public access.
 
 ## Role management and drafts
 
+### Player checkpoints
+
+Signed-in players save one current location in PostgreSQL every ten seconds
+while playing and when returning to the launcher. Closing the tab also
+requests a save, subject to browser delivery. Guests use browser storage.
+GET /api/account/checkpoint reads the authenticated player's location.
+POST validates the expected account, location, pose and current room access.
+The stored world and room names are resolved against the current catalogue.
+The last completed write wins across devices. A missing or restricted
+destination does not produce a server resume link.
+
+### Staff and creator access
+
 Assign a role to a local test account with one of these commands.
 
 ```powershell

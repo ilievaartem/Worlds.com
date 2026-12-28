@@ -1,0 +1,17 @@
+.reboot-site{box-sizing:border-box;min-height:100dvh;color:#faffff;background:linear-gradient(108deg,#06111b 15%,#071721f2 51%,#071721bb),url(/reception.webp) center/cover fixed;font:18px/1.6 system-ui,sans-serif;padding:clamp(28px,8vw,130px) 7vw}
+.reboot-site article{max-width:740px;margin:auto}
+.reboot-site header{display:flex;justify-content:space-between;font:600 12px monospace;letter-spacing:1px;color:#c9e36a;border-bottom:1px solid #ffffff50;padding-bottom:18px}
+.reboot-site h1{font:bold clamp(34px,7vw,74px)/1.08 system-ui,sans-serif;letter-spacing:-.05em;margin:40px 0 20px}
+.reboot-site em{font-style:normal;color:#d1e54b}
+.reboot-site h2{line-height:1.25;font-size:1.35em;margin:36px 0 0}
+.reboot-site p{color:#d7e5ef}
+.reboot-site img{display:block;width:100%;height:auto;margin:32px 0;border-radius:8px}
+.reboot-site a,.reboot-retry{display:inline-block;background:#d1e54b;color:#132310;padding:12px 20px;text-decoration:none;font-weight:650}
+.reboot-site .boot-note{font-size:14px}
+.reboot-retry{position:fixed;bottom:15px;left:15px}
+.launch-title{margin:0;line-height:0}
+.launch-controls .launch-title .orbit-logo{margin-bottom:0}
+.launch-guide{color:#dae6ef;text-underline-offset:4px;padding:8px 10px 16px;font-size:14px;text-align:center}
+.launch-summary{font:15px/1.4 system-ui,sans-serif;color:#d4dfeb;text-align:center;margin:0 6px}
+@media(max-height:710px){.launch-summary{font-size:13px}.launch-controls .launch-title .orbit-logo{max-height:17dvh}}
+.launch-guide:hover{color:#d1e54b}

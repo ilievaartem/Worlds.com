@@ -19,7 +19,7 @@ export function AccountPanel({open,onClose,onIdentity}:{open:boolean;onClose:()=
  async function run(action:()=>Promise<void>){if(busy)return;setBusy(true);setError('');try{await action();}catch(e){setError((e as Error).message);}finally{setBusy(false);}}
  async function auth(mode:string){const value=await accountApi('/'+mode,'POST',{username,password});setPassword('');setUser(value);setBio(value.bio);identity.current(value);}
  return <dialog ref={dialog} data-testid="account-dialog" onCancel={e=>{e.preventDefault();onClose();}}>
-  <div className="dialog-title"><h1>Акаунт, друзі та пошта</h1><button data-testid="account-close" onClick={onClose}>×</button></div>
+  <div className="dialog-title"><h2>Акаунт, друзі та пошта</h2><button data-testid="account-close" onClick={onClose}>×</button></div>
   <div className="dialog-body account-panel" aria-busy={busy}>
    {error&&<p role="alert" data-testid="account-error">{error}</p>}
    {!user?<form onSubmit={e=>{e.preventDefault();void run(()=>auth('login'));}}>

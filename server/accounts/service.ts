@@ -27,6 +27,29 @@ export class AccountService {
   return {ok:true};
  }
  constructor(public repo=new AccountRepository()){}
+ async checkpoint(user:{id:string;role:string},method:string,input:Record<string,unknown>,rooms:{id:number;worldId?:string;name:string}[]){
+   const read=method==='GET';
+   if(!read&&input.ownerId!==user.id)throw new HttpError(403,'Акаунт змінився');
+   const source=read?await this.repo.checkpoint(user.id):input;
+   if(!source)return null;
+   const found=rooms.find(r=>(r.worldId??'')===source.world&&r.name===source.room);
+   if(!found){
+     if(read)return null;
+     throw new HttpError(400,'Кімнати немає в каталозі');
+   }
+   if(!await this.canEnter(user,found.id)){
+     if(read)return null;
+     throw new HttpError(403,'Кімната недоступна');
+   }
+   const {x,y,z,yaw,pitch}=source;
+   const valid=(n:unknown,max:number):n is number=>typeof n==='number'&&Number.isFinite(n)&&Math.abs(n)<=max;
+   if(!valid(x,1e6)||!valid(y,1e6)||!valid(z,1e6)||!valid(pitch,1.4)||!valid(yaw,Math.PI*2)){
+     throw new HttpError(400,'Некоректна позиція');
+   }
+   const pose={world:found.worldId??'',room:found.name,x,y,z,yaw,pitch};
+   if(!read)await this.repo.saveCheckpoint(user.id,pose);
+   return {...pose,ownerId:user.id};
+ }
  hash(token:string){return createHash('sha256').update(token).digest('hex');}
  async current(cookie='') {
   const raw=cookie.split(';').map(s=>s.trim()).find(s=>s.startsWith('worlds_session='))?.slice(15);

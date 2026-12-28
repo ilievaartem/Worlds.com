@@ -52,7 +52,7 @@ button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visi
 .chat-form select { max-width:130px; }.chat-form button { background:#c0c0c0; color:#111; border:2px outset #eee; min-height:27px; padding:2px 6px; font-size:11px; }
 .console-lines { background:#ffffc8; color:#111; font:12px/1.4 Tahoma,sans-serif; }.log-prefix { color:#00009b; }
 .statusbar { min-height:19px; padding:0; font:10px Tahoma,sans-serif; gap:2px; }.statusbar>* { padding:2px 4px; overflow:hidden; text-overflow:ellipsis; }
-dialog { color:#111; background:#c0c0c0; border-color:#ddd; }.dialog-title { background:linear-gradient(90deg,#000080,#2222d3); padding:5px 8px; }.dialog-title h1 { font-size:14px; }.dialog-title button { min-width:24px; height:24px; font-size:19px; background:#c0c0c0; color:#111; }
+dialog { color:#111; background:#c0c0c0; border-color:#ddd; }.dialog-title { background:linear-gradient(90deg,#000080,#2222d3); padding:5px 8px; }.dialog-title :is(h1,h2) { font-size:14px; }.dialog-title button { min-width:24px; height:24px; font-size:19px; background:#c0c0c0; color:#111; }
 .dialog-body { background:#efefdd; color:#111; font-size:14px; }.dialog-body a { color:#000080; }
 .dialog-note { background:#e2e2cf; color:#444; border-color:#7777b0; }
 .world-card,.directory-list button,.destination-list button,.report-grid>div { background:#e0e0d4; color:#111; border-color:#aaa; }

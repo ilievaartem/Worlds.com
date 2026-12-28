@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {mergeGeometries} from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 
 // Local representation of the penguin. The server keeps the same avatar ID.
@@ -35,7 +36,7 @@ export class ExpeditionPenguin {
           emissive:color===mint?mint:0,emissiveIntensity:.75,transparent:false});
         this.materials.set(color,material);
       }
-      const geometry=r?new RoundedBoxGeometry(w,h,d,2,r):this.sphere;
+      const geometry=r?new RoundedBoxGeometry(w,h,d,1,r):this.sphere;
       this.geometries.add(geometry);
       const mesh=new T.Mesh(geometry,material);
       if(!r)mesh.scale.set(w,h,d);
@@ -91,6 +92,7 @@ export class ExpeditionPenguin {
         part(foot,fur,0,-12,0,18,19,17);
         part(foot,ink,0,-19,5,36,16,45,7);
       }
+      this.batchParts();
       return;
     }
     part(this.torso,ink,0,0,0,42,63,36);
@@ -123,37 +125,67 @@ export class ExpeditionPenguin {
       part(arm,ink,0,-26,0,10,35,16);
       part(foot,orange,0,-15,8,16,9,23);
     }
+    this.batchParts();
   }
 
-  update(dt:number,speed:number,gesture?:string|null,vertical=0,side=0){
+  // Batch only rigid components of each joint. Leave blinking eyes and
+  // emissive inserts independent from the painted fabric and metal.
+  private batchParts(){
+    let key=-1;
+    for(const joint of [this.torso,this.head,this.pack,this.flutter,...this.feet,...this.arms]){
+      const parts=joint.children.filter((child):child is T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>=>
+        child instanceof T.Mesh&&!this.eyes.includes(child)&&child.material.emissive.getHex()===0);
+      if(parts.length<2)continue;
+      const buffers=parts.map(part=>{
+        const geometry=part.geometry.index?part.geometry.toNonIndexed():part.geometry.clone();
+        part.updateMatrix();geometry.applyMatrix4(part.matrix);
+        const colors=new T.BufferAttribute(new Float32Array(geometry.getAttribute('position').count*3),3);
+        const color=part.material.color;
+        for(let i=0;i<colors.count;i++)colors.setXYZ(i,color.r,color.g,color.b);
+        geometry.setAttribute('color',colors);
+        return geometry;
+      });
+      const merged=mergeGeometries(buffers);
+      buffers.forEach(buffer=>buffer.dispose());
+      if(!merged)continue;
+      const material=new T.MeshStandardMaterial({vertexColors:true,roughness:.55,metalness:.09});
+      this.materials.set(key--,material);this.geometries.add(merged);
+      const bundle=new T.Mesh(merged,material);bundle.castShadow=true;
+      joint.remove(...parts);joint.add(bundle);
+    }
+  }
+
+  update(dt:number,speed:number,gesture?:string|null,vertical=0,side=0,crouch=0,gestureTime?:number,sleeping=false){
     this.clock+=dt;
     this.air=T.MathUtils.damp(this.air,vertical?1:0,14,dt);
     this.lean=T.MathUtils.damp(this.lean,T.MathUtils.clamp(side/600,-1,1),8,dt);
     this.stride=T.MathUtils.damp(this.stride,Math.min(1,speed/235),12,dt);
     this.phase+=dt*(3+Math.min(speed,700)*.022);
     const ease=(a:number,b:number)=>T.MathUtils.damp(a,b,13,dt);
-    const wave=Math.sin(this.phase)*this.stride, t=this.clock;
+    const wave=Math.sin(this.phase)*this.stride, t=gesture && gestureTime!==undefined ? gestureTime : this.clock;
+    const rest=sleeping&&!gesture&&speed<20;
     const dance=gesture==='dance';
     const bounce=(1-Math.cos(2*this.phase))*.5*this.stride*(1-this.air);
-    this.torso.position.y=ease(this.torso.position.y,74+bounce*5+Math.sin(t*2)*1.1+(dance?Math.abs(Math.sin(t*6))*12:0));
+    this.torso.position.y=ease(this.torso.position.y,74-crouch*26+bounce*5+Math.sin(t*2)*1.1+(dance?Math.abs(Math.sin(t*6))*12:0));
     this.torso.position.x=wave*3;
     this.torso.rotation.y=wave*.11;
     this.pack.position.y=-bounce*2;
     this.pack.rotation.z=-wave*.04;
     this.flutter.rotation.x=ease(this.flutter.rotation.x,.16+this.stride*(.67+.17*Math.sin(this.phase*2)));
-    const blink=1-.94*Math.max(0,1-Math.abs(t%4.7-3)*11);
+    const blink=rest?.08:1-.94*Math.max(0,1-Math.abs(t%4.7-3)*11);
     this.eyes.forEach(eye=>eye.scale.y=(this.bear?5:8)*blink);
     this.torso.rotation.z=ease(this.torso.rotation.z,wave*.075-this.lean*.18+(dance?Math.sin(t*5)*.24:0));
-    this.torso.rotation.x=ease(this.torso.rotation.x,gesture==='bow'?.76:this.stride*.14+this.air*.09);
+    this.torso.rotation.x=ease(this.torso.rotation.x,gesture==='bow'?.76:this.stride*.14+this.air*.09+crouch*.42);
     this.head.rotation.y=Math.sin(t*1.6)*.12-wave*.1+this.lean*.2;
-    this.head.rotation.x=Math.sin(t*2.7)*.035;
+    this.head.rotation.x=ease(this.head.rotation.x,(rest?.36:0)+Math.sin(t*2.7)*.035);
     this.arms.forEach((arm,i)=>{
       const s=i?1:-1;
       arm.rotation.x=s*wave*.65;
       arm.rotation.z=ease(arm.rotation.z,s*(gesture==='wave'&&i?2.25+.45*Math.sin(t*10):dance?1.4+.55*Math.sin(t*6):.22+this.stride*.24+this.air*.94));
+      this.feet[i].position.z=crouch*18;
       const lift=Math.max(0,s*Math.cos(this.phase))*this.stride;
       this.feet[i].rotation.x=-s*wave*.64+this.air*(.32+s*.42);
-      this.feet[i].position.y=(this.bear?-42:-49)+lift*10+this.air*7-bounce*3;
+      this.feet[i].position.y=(this.bear?-42:-49)+lift*10+this.air*7-bounce*3+crouch*20;
     });
   }
   fade(opacity:number){

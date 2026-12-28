@@ -1,4 +1,5 @@
 export default {
+  trailingSlash:true,
   output: 'export',
   poweredByHeader: false,
   devIndicators: false,

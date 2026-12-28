@@ -36,6 +36,7 @@ test('preview stays offline, play connects, escape returns to launcher and resum
   await expect(ui('info-dialog')).toBeHidden();
   await page.keyboard.press('Escape');
   await page.keyboard.press('Escape');
+  await ui('pause-rooms').click();
   await ui('room-search').fill('ChatHall');
   await ui('room-ChatHall').click();
   await expect(ui('current-room')).toHaveText('ChatHall');

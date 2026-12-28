@@ -16,6 +16,33 @@ export function architecture(room:LegacyObject, portals:T.Mesh[]){
     dummy.updateMatrix();
     batches[+(color===ice||color===amber)].push([dummy.matrix.clone(),color]);
   }
+  if(room.sourceWorldId==='AnimalHouse/AHclub.world'&&room.name==='CLUB'){
+    // The archive's Rect5 deck spans (0,0) to (2000,2000). Its ramps and
+    // platforms remain in the original depth and collision passes.
+    const material=new T.ShaderMaterial({
+      uniforms:{phase:{value:0}},transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+      vertexShader:`varying vec2 tile;
+        void main(){tile=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+      fragmentShader:`varying vec2 tile;
+        uniform float phase;
+        void main(){
+          vec2 uv=tile-.5;
+          float edge=1.-smoothstep(.26,.5,length(uv));
+          vec2 cell=fract(tile*12.)-.5;
+          float glow=1.-smoothstep(.07,.49,length(cell));
+          vec2 p=floor(tile*12.);
+          float t=phase+p.y*.63+sin(.73*p.x-phase*.43);
+          vec3 color=mix(vec3(.23,.05,.54),vec3(.025,.39,.45),.5+.5*sin(t));
+          gl_FragColor=vec4(color,edge*(.12+.55*glow)*(.7+.3*cos(t*1.35)));
+        }`
+    });
+    const deck=new T.Mesh(new T.PlaneGeometry(1980,1980),material);
+    deck.name='club-light';
+    deck.rotation.x=-Math.PI/2;
+    deck.position.set(1000,.65,-1000);
+    group.add(deck);
+    group.userData.clubLight=material;
+  }
   const station=room.sourceWorldId==='GroundZero/groundzero.world';
   if(station&&room.name==='Reception'){
     const cx=1861,cz=-1074;
@@ -29,6 +56,8 @@ export function architecture(room:LegacyObject, portals:T.Mesh[]){
       arc(665,524,12,10,aluminium);
       arc(666,501,10,9,i%8===0?amber:ice,.88);
       arc(631,482,6,36,ice,.92);
+      // Recessed fins under the light rail share the existing steel instance batch.
+      if(i%2===0)arc(631,478,12,43,steel,.045);
       arc(508,552,20,20,steel);
       if(i%4===0){
         arc(634,627,172,11,steel,.14);
@@ -84,7 +113,7 @@ export function architecture(room:LegacyObject, portals:T.Mesh[]){
   const p=new T.Vector3(),v=new T.Vector3();
   for(const mesh of portals.slice(0,32)){
     const node=mesh.userData.node;
-    if(node?.type!=='Portal'||node.handlers?.length||mesh.parent?.parent?.userData.node?.type!=='RoomEnvironment')continue;
+    if(node?.type!=='Portal'||node.handlers?.length||mesh.parent?.parent?.userData.nodeId!==room.environment)continue;
     const m=mesh.matrixWorld;
     p.setFromMatrixPosition(m);
     v.setFromMatrixColumn(m,0);
@@ -107,7 +136,7 @@ export function architecture(room:LegacyObject, portals:T.Mesh[]){
     const mesh=new T.InstancedMesh(new T.BoxGeometry(),material,parts.length);
     parts.forEach(([matrix,color],index)=>{
       mesh.setMatrixAt(index,matrix);
-      mesh.setColorAt(index,new T.Color(color));
+      mesh.setColorAt(index,new T.Color(color).multiplyScalar(i?1.32:1));
     });
     mesh.castShadow=mesh.receiveShadow=!i;
     group.add(mesh);
@@ -120,6 +149,7 @@ export function releaseArchitecture(scene:T.Scene){
   const group=scene.getObjectByName('expedition-structure');
   group?.removeFromParent();
   group?.children.forEach(child=>{
+    if(child instanceof T.Mesh&&child.name==='club-light'){child.geometry.dispose();child.material.dispose()}
     if(child instanceof T.InstancedMesh){
       child.geometry.dispose();
       child.material.dispose();

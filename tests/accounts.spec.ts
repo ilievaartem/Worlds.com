@@ -1,11 +1,14 @@
 import {test,expect,request} from '@playwright/test';
 test('two browsers accept friendship and exchange durable internal mail through React',async({browser,baseURL})=>{
+ test.setTimeout(150000);
  const first=await browser.newContext(),second=await browser.newContext();
  const suffix=Date.now().toString(36),a='fa_'+suffix,b='fb_'+suffix,password='friends-ui-password';
  try{
   for(const [context,username]of [[first,a],[second,b]] as const)expect((await context.request.post(baseURL+'/api/account/register',{data:{username,password}})).ok()).toBe(true);
   const alice=await first.newPage(),bob=await second.newPage();
-  for(const page of [alice,bob]){await page.goto(baseURL+'/?play=1');await page.getByTestId('account-open').click();}
+  for(const page of [alice,bob]){await page.goto(baseURL+'/?play=1');
+    await expect(page.getByTestId('connection-status')).toHaveText('Онлайн',{timeout:45000});
+    await page.getByTestId('account-open').click();}
   await alice.getByTestId('friend-username').fill(b);await alice.getByTestId('friend-send').click();
   await expect(alice.getByTestId('friend-list')).toContainText('Запит надіслано');
   await bob.getByTestId('social-refresh').click();await bob.getByRole('button',{name:'Прийняти',exact:true}).click();

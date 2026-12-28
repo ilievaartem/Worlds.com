@@ -1,4 +1,8 @@
-import {bindings,mapped} from './Controls';
+import { integrateVelocity, lowScale, movementSteps, simulationTime } from './FrameBudget';
+import {createSleepSigns,animateSleepSigns} from './SleepSigns';
+import {gestureSeconds} from './gestureClock';
+import {ExpeditionGrade} from './ExpeditionGrade';
+import {bindings,mapped,mouseCode,inputLabel} from './Controls';
 import {Screen} from './Screen';
 import {ExpeditionMaterials} from './ExpeditionMaterials';
 import * as THREE from 'three';
@@ -20,13 +24,17 @@ const isMirror = (node?: LegacyObject) => !!node && (node.type === 'Mirror' ||
   (portalTypes.includes(node.type) && !!((node.flags ?? 0) & 4) && node.farPortal === node.id));
 const isPortal = (node?: LegacyObject) => !!node && portalTypes.includes(node.type) && !isMirror(node);
 
+export type Choice={label:string;run:()=>void};
 type Callbacks = {
+  player?:(id:string)=>void;
+  choose?:(items:Choice[])=>void;
   stats: (value: ViewStats) => void;
   portal: (room: string, id?: number) => void;
   status: (value: string) => void;
   avatar?: (source?: string) => void;
   external?: (url: string) => void;
 };
+import {ExpeditionSky} from './ExpeditionSky';
 import {architecture,releaseArchitecture} from './ExpeditionArchitecture';
 
 type RoomScene = {
@@ -53,9 +61,33 @@ export class WorldViewer {
   private avatarAssets: AvatarAssets;
   private avatarAnimationsEnabled = true;
   private previousSelfPosition = new THREE.Vector3();
-  private selfGesture: { name: string | null; until: number; started?: number } = { name: null, until: 0 };
+  private selfGesture: { name: string | null; until: number; started?: number; loop?:boolean; speed?:number } = { name: null, until: 0 };
   private root = new THREE.Group();
   private keys = new Set<string>();
+  private padJump=false;
+  private hold?:number;
+  private choicePending=false;
+  startAction(){
+    if(this.choicePending||this.preview||this.pickPlayer(new THREE.Vector2()))return;
+    const target=this.target(new THREE.Vector2());
+    if(!target)return;
+    if(target.choices.length<2||!this.callbacks.choose){target.run();return}
+    this.choicePending=true;
+    this.hold=window.setTimeout(()=>{
+      this.choicePending=false;
+      const live=this.target(new THREE.Vector2());
+      if(live?.mesh!==target.mesh)return;
+      this.callbacks.choose?.(live.choices.map(({label},index)=>({label,run:()=>{
+        const current=this.target(new THREE.Vector2());
+        if(current?.mesh===target.mesh&&current.choices[index]?.label===label)current.choices[index].run();
+      }})));
+    },390);
+  }
+  releaseAction(cancel=false){
+    if(!this.choicePending)return;
+    clearTimeout(this.hold);this.choicePending=false;
+    if(!cancel)this.interact();
+  }
   private textures = new Map<string, THREE.Texture>();
   private textureLoader = new THREE.TextureLoader();
   private animatedMaterials = new Map<THREE.MeshBasicMaterial | THREE.MeshLambertMaterial, {sequence:TextureSequence; maps:THREE.Texture[]; elapsed:number; index:number}>();
@@ -77,7 +109,9 @@ export class WorldViewer {
   project(file:File,failed:()=>void){void this.screen.open(file,this.scene,this.camera,failed)}
   private padPressed=false;
   private finishes=new ExpeditionMaterials();
+  private grade?:ExpeditionGrade;
   private quality='high';
+  private crouch=0;
   private grounded=false;
   setQuality(value:string){
     this.quality=value;
@@ -113,19 +147,35 @@ export class WorldViewer {
   private mouseMode = 'cursor';
   private sensitivity = 1;
   private invert = false;
-  configureInput(mode:string,sensitivity:number,invert:boolean,preview:boolean){
+  private smoothLook=false;
+  private vertical=1;
+  private motion=new THREE.Vector2();
+  configureInput(mode:string,sensitivity:number,invert:boolean,preview:boolean,vertical=sensitivity,smooth=false){
+    this.motion.set(0,0);
+    this.vertical=vertical;this.smoothLook=smooth;
     this.mouseMode=mode;
     this.sensitivity=sensitivity;
     this.invert=invert;
     this.preview=preview;
   }
   private look(dx:number,dy:number){
+    if(this.modern&&this.smoothLook){this.motion.x+=dx;this.motion.y+=dy;return}
+    this.rotateCamera(dx,dy);
+  }
+  private rotateCamera(dx:number,dy:number){
     this.yaw-=dx*.004*this.sensitivity;
-    this.pitch=THREE.MathUtils.clamp(this.pitch-dy*.004*this.sensitivity*(this.invert?-1:1),-1.4,1.4);
+    this.pitch=THREE.MathUtils.clamp(this.pitch-dy*.004*this.vertical*(this.invert?-1:1),-1.4,1.4);
     this.orient();
   }
   private velocity = new THREE.Vector3();
   private stick = new THREE.Vector2();
+  private alpine?:ExpeditionSky;
+  private refreshSky(view:RoomScene){
+    if(view.source.sourceWorldId==='GroundZero/groundzero.world'&&['Reception','ChatHall','ReceptionView1'].includes(view.source.name??'')){
+      if(this.modern)this.alpine??=new ExpeditionSky();
+      this.alpine?.display(view.backgroundRoot,this.modern);
+    }
+  }
   private sun=new THREE.DirectionalLight(0xffdfad,1.52);
   private floorLevel=0;
   private contact=(()=>{
@@ -246,36 +296,56 @@ export class WorldViewer {
     });
     this.repository = new WorldRepository(data, objects => this.runtime.registerObjects(objects));
     const options = { signal: this.abort.signal };
-    canvas.addEventListener('keydown', (event) => {
+    const press=(event:KeyboardEvent|MouseEvent)=>{
       if(this.preview||event.metaKey||event.ctrlKey||event.altKey)return;
-      const code=this.modern?mapped(this.bindings,event.code):event.code;
-      if(this.modern&&this.walking&&code==='Space'){
+      const raw='code' in event?event.code:mouseCode(event.button);
+      if(!raw)return;
+      const code=mapped(this.bindings,raw);
+      if(!('code' in event) && code!==raw){event.preventDefault();canvas.focus()}
+      const repeat='repeat' in event && event.repeat;
+      if(this.walking&&code==='Space'){
         event.preventDefault();
-        if(this.grounded&&!event.repeat){this.velocityY=335;this.grounded=false}
+        if(!repeat)this.jump();
         return;
       }
-      if(this.modern&&code==='KeyE'&&this.walking){
+      if(code==='KeyE'&&this.walking){
         event.preventDefault();
-        if(!event.repeat)this.interact();
+        if(!repeat)this.startAction();
         return;
       }
+      if(code==='KeyZ'||code==='KeyB'){event.preventDefault();this.keys.add(code);return}
       if (['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'KeyQ', 'KeyE', 'ShiftLeft', 'ShiftRight'].includes(code)) {
         event.preventDefault();
         this.keys.add(code);
       }
-    }, options);
-    window.addEventListener('keyup', event => this.keys.delete(this.modern?mapped(this.bindings,event.code):event.code), options);
+    };
+    const release=(event:KeyboardEvent|MouseEvent)=>{
+      const raw='code' in event?event.code:mouseCode(event.button);
+      if(!raw)return;
+      const action=mapped(this.bindings,raw);
+      if(!('code' in event)&&event.target===canvas&&action!==raw)event.preventDefault();
+      if(action==='KeyE')this.releaseAction();
+      this.keys.delete(action);
+    };
+    canvas.addEventListener('keydown',press,options);
+    canvas.addEventListener('mousedown',press,options);
+    canvas.addEventListener('auxclick',event=>{
+      const raw=mouseCode(event.button);
+      if(raw&&mapped(this.bindings,raw)!==raw)event.preventDefault();
+    },options);
+    window.addEventListener('keyup',release,options);
+    window.addEventListener('mouseup',release,options);
     window.addEventListener('blur', () => this.stopMovement(), options);
-    document.addEventListener('visibilitychange', () => { if (document.hidden) this.stopMovement(); }, options);
+    document.addEventListener('visibilitychange', () => { this.last=0; if (document.hidden) this.stopMovement(); }, options);
     canvas.addEventListener('blur', () => this.stopMovement(), options);
     document.addEventListener('mousemove',e=>{
       if(document.pointerLockElement===canvas)this.look(e.movementX,e.movementY);
     },options);
     document.addEventListener('pointerlockchange',()=>this.stopMovement(),options);
-    canvas.addEventListener('contextmenu',e=>{if(this.modern)e.preventDefault()},options);
+    canvas.addEventListener('contextmenu',e=>{e.preventDefault()},options);
     canvas.addEventListener('pointerdown', event => {
       if(this.preview||(!event.isPrimary&&!this.modern)||this.pointer)return;
-      if(event.button!==0&&!(this.modern&&event.button===2))return;
+      if(event.button!==0&&event.button!==2)return;
       canvas.focus();
       if(document.pointerLockElement===canvas){this.interact();return;}
       if(this.modern&&event.pointerType==='mouse'&&canvas.requestPointerLock&&
@@ -399,7 +469,12 @@ export class WorldViewer {
     else this.animatedMaterials.delete(material);
   }
 
+  private reducedMotion=window.matchMedia('(prefers-reduced-motion: reduce)');
   private prepareView(view: RoomScene, camera: THREE.Camera) {
+    if(this.modern&&view.source.name==='CLUB'){
+      const light=view.scene.getObjectByName('expedition-structure')?.userData.clubLight;
+      if(light&&this.avatarAnimationsEnabled&&!this.reducedMotion.matches)light.uniforms.phase.value=performance.now()*.0012;
+    }
     const eye = new THREE.Vector3().setFromMatrixPosition(camera.matrixWorld);
     for (const mesh of view.meshes) if (mesh.userData.hologram) {
       const local = mesh.parent!.worldToLocal(eye.clone());
@@ -533,8 +608,7 @@ export class WorldViewer {
 
   private createView(id: number): RoomScene {
     const cached = this.views.get(id);
-    if (cached) { releaseArchitecture(view.scene);
-      this.views.delete(id); this.views.set(id, cached); return cached; }
+    if (cached) { this.views.delete(id); this.views.set(id, cached); return cached; }
     const room = this.get(id)!;
     const view: RoomScene = { source:room, scene: new THREE.Scene(), root: new THREE.Group(), background: new THREE.Scene(), backgroundRoot: new THREE.Group(), nodes: new Map(), meshes: [], portals: [], colliders: [] };
     view.root.rotation.x = view.backgroundRoot.rotation.x = -Math.PI / 2;
@@ -580,7 +654,11 @@ export class WorldViewer {
       }
     }
     if (this.disposed || generation !== this.visitGeneration) return false;
-    if (this.currentRoomId !== id) this.setRoom(id);
+    if(this.currentRoomId!==id){
+      const room=this.get(id);
+      if(!room||!['Room','WrStaircase','WrRamp','Stair'].includes(room.type))throw new Error('Відсутня геометрія кімнати');
+      this.setRoom(id);
+    }
     this.host.dataset.assetsReady = String(this.pendingTextures === 0);
     return true;
   }
@@ -610,6 +688,7 @@ export class WorldViewer {
       object.userData.bumpable = ((source.flags ?? 0) & 2) !== 0;
       if (source.type === 'AnimatingDoor') object.userData.doorOpen = false;
     }
+    this.refreshSky(view);
     this.scene.add(this.peerRoot, this.selfRoot);
     this.syncLighting();
     if(this.modern)this.scene.add(this.fillLight);
@@ -642,6 +721,7 @@ export class WorldViewer {
     const retiredMaterials: THREE.Material[] = [];
     for (const [id, view] of this.views) if (this.views.size > Math.max(12, keep.size) && !keep.has(id)) {
       for (const root of [view.root, view.backgroundRoot]) root.traverse(object => retiredMaterials.push(...(object.userData.legacyMaterials ?? [])));
+      releaseArchitecture(view.scene);
       this.views.delete(id);
     }
     const geometry = new Set<THREE.BufferGeometry>(), materials = new Set<THREE.Material>(), maps = new Set<THREE.Texture>();
@@ -724,8 +804,15 @@ export class WorldViewer {
   steer(side:number,forward:number){
     if(this.modern)this.stick.set(side,forward).clampLength(0,1);
   }
+  jump(){
+    if(this.walking&&this.grounded&&this.crouch<.1&&!this.preview){
+      this.velocityY=335;this.grounded=false;
+    }
+  }
   setKey(key: string, down: boolean) { if (down) this.keys.add(key); else this.keys.delete(key); }
   stopMovement() {
+    clearTimeout(this.hold);this.choicePending=false;
+    this.motion.set(0,0);
     this.keys.clear();
     this.velocity.setScalar(0);
     this.stick.set(0,0);
@@ -776,7 +863,7 @@ export class WorldViewer {
     this.host.dataset.selfAvatar = avatar.id;
     this.host.dataset.selfAvatarKind = avatar.kind ?? 'billboard';
     this.host.dataset.selfOutfit = this.selfOutfitKey;
-    this.host.dataset.selfAvatarJoints = '0';
+    this.host.dataset.selfAvatarJoints = '0';this.host.dataset.suit='';
     this.host.dataset.selfAvatarClip = '';
     this.host.dataset.avatarError = '';
     if(this.modern && ['penguin','bear'].includes(avatar.id)){
@@ -786,9 +873,9 @@ export class WorldViewer {
     }
     if (avatar.kind === 'skeletal') {
       this.pendingTextures++; this.host.dataset.assetsReady = 'false';
-      void this.avatarAssets.actor(avatar,outfit,url=>this.texture(url,true)).then(actor=>{
+      void this.avatarAssets.actor(avatar,outfit,url=>this.texture(url,true),this.modern).then(actor=>{
         if (request !== this.selfAvatarRequest || this.abort.signal.aborted) { actor.dispose(); return; }
-        this.selfRoot.add(actor.object); this.host.dataset.selfAvatarJoints = String(actor.skeleton.bones.length);
+        this.selfRoot.add(actor.object);this.host.dataset.suit=actor.object.children.find(c=>c instanceof THREE.SkinnedMesh)?.name??''; this.host.dataset.selfAvatarJoints = String(actor.skeleton.bones.length);
         void actor.play('idle'); this.updateViewCamera();
       }).catch(error=>{ if (!this.abort.signal.aborted) this.callbacks.status(`Персонаж: ${error.message}`); })
         .finally(()=>{ this.pendingTextures--; this.host.dataset.assetsReady = String(!this.loadingPacket && this.pendingTextures === 0); });
@@ -803,22 +890,32 @@ export class WorldViewer {
     this.updateViewCamera();
   }
   setSelfGesture(gesture: string) {
-    this.selfGesture = { name: gesture, until: Date.now() + 5000 };
+    this.selfGesture = { name: gesture, started: Date.now(), until: Date.now() + 5000 };
   }
   private updateViewCamera() {
     this.camera.updateMatrixWorld(true);
     this.viewCamera.copy(this.camera, false);
+    this.viewCamera.position.y-=this.crouch*38;
     this.selfRoot.position.copy(this.camera.position).add(new THREE.Vector3(0, -120, 0));
     let distance = 0;
     if (this.cameraMode === 'third') {
-      const target = this.camera.position.clone().add(new THREE.Vector3(0, this.modern?12:-8, 0));
-      const offset = new THREE.Vector3(0, 0, this.thirdPersonDistance*(this.modern?1.18:1)).applyQuaternion(this.camera.quaternion).add(new THREE.Vector3(0, this.modern?82:55, 0));
+      const target = this.camera.position.clone().add(new THREE.Vector3(0, this.modern?-14-this.crouch*30:-8, 0));
+      const offset = new THREE.Vector3(0, 0, this.thirdPersonDistance*(this.modern?(this.camera.aspect<.8?1.57:1.32):1)).applyQuaternion(this.camera.quaternion).add(new THREE.Vector3(0, this.modern?96:55, 0));
       distance = offset.length();
       this.ray.set(target, offset.clone().normalize()); this.ray.far = distance;
       // The chase camera stays in the player's room. Letting it independently
       // pass through a portal would render this room from outside its walls.
       const wall = this.collisionHits(this.cameraObstacles).find(hit => this.visible(hit.object) && (isPortal(hit.object.userData.node) || hit.object.parent?.userData.bumpable !== false));
       if (wall) distance = Math.max(12, wall.distance - 15);
+      if(this.modern&&wall){
+        // Keep the feet in frame when a portal clamps the chase distance.
+        const halfHeight=distance*Math.tan(THREE.MathUtils.degToRad(this.camera.fov/2));
+        target.y=Math.min(target.y,this.selfRoot.position.y+halfHeight*.77);
+        this.ray.set(target,offset.clone().normalize());this.ray.far=distance;
+        const obstruction=this.collisionHits(this.cameraObstacles).find(hit=>this.visible(hit.object)&&
+          (isPortal(hit.object.userData.node)||hit.object.parent?.userData.bumpable!==false));
+        if(obstruction)distance=Math.max(12,obstruction.distance-15);
+      }
       this.viewCamera.position.copy(target).addScaledVector(offset.normalize(), distance);
       this.viewCamera.lookAt(target);
     }
@@ -828,9 +925,10 @@ export class WorldViewer {
     const projectedHeight = self && distance > 0 ? self.userData.baseHeight / (2 * distance * Math.tan(THREE.MathUtils.degToRad(this.viewCamera.fov / 2))) : Infinity;
     // At a spawn against a wall, keep the head in frame until the eye
     // actually reaches the avatar. This affects only the local chase view.
-    const scale=THREE.MathUtils.clamp((this.modern?.52:.60)/projectedHeight,.38,1);
+    const scale=THREE.MathUtils.clamp((this.modern?.38:.60)/projectedHeight,this.modern?.22:.38,1);
     this.selfRoot.scale.setScalar(this.cameraMode==='third'?scale:1);
-    if(this.cameraMode==='third')this.selfRoot.position.y+=78*(1-scale);
+    if(!self?.userData.penguin&&!self?.userData.avatarActor?.locomotion)this.selfRoot.scale.y*=1-.23*this.crouch;
+    if(this.cameraMode==='third'&&!this.modern)this.selfRoot.position.y+=78*(1-scale);
     const selfOpacity = THREE.MathUtils.smoothstep(distance,65,152);
     if (self instanceof THREE.Sprite) self.material.opacity = selfOpacity;
     self?.userData.penguin?.fade(THREE.MathUtils.smoothstep(distance,65,112));
@@ -838,6 +936,7 @@ export class WorldViewer {
     this.selfRoot.visible = this.cameraMode === 'third' && distance >= 65 && !!self && selfOpacity > .02;
     this.viewCamera.updateMatrixWorld(true);
     this.host.dataset.cameraMode = this.cameraMode;
+    this.host.dataset.crouched=String(this.crouch>.5);
     this.host.dataset.fieldOfView = String(this.camera.fov);
     this.host.dataset.cameraDistance = distance.toFixed(1);
     this.host.dataset.selfAvatarVisible = String(this.selfRoot.visible);
@@ -910,6 +1009,8 @@ export class WorldViewer {
     this.runtime.bump(node.id);
     this.camera.updateMatrixWorld(true);
     const matrix = portalTransform(mesh.matrixWorld, destination.far.matrixWorld);
+    const momentum=this.velocity.clone().transformDirection(matrix).multiplyScalar(this.velocity.length());
+    const held=[...this.keys];
     const arrival = matrix.multiply(this.camera.matrixWorld);
     const frame = portalFrame(destination.far.matrixWorld);
     const normal = new THREE.Vector3().setFromMatrixColumn(frame, 2);
@@ -924,6 +1025,13 @@ export class WorldViewer {
       arrival.setPosition(position);
     }
     this.setRoom(destination.room.id, arrival);
+    // Keep keyboard travel continuous only when crossing a paired opening.
+    // Click teleports and direct room visits still stop at the destination.
+    if(!centre&&this.walking&&this.currentRoomId===destination.room.id){
+      for(const key of held)this.keys.add(key);
+      this.velocity.set(momentum.x,0,momentum.z);
+    }
+    this.previousSelfPosition.copy(this.camera.position);
     if (node.setsAvatar && node.avatarUrl) this.callbacks.avatar?.(node.avatarUrl);
     this.callbacks.portal(destination.room.name, destination.room.id);
   }
@@ -933,6 +1041,21 @@ export class WorldViewer {
     while (value) { if (!value.visible) return false; value = value.parent; }
     return true;
   }
+
+  private supportRay=new THREE.Raycaster();
+  private footProbe=(point:THREE.Vector3)=>{
+    if(!this.active||!this.grounded||!this.walking)return;
+    const base=this.floorLevel;
+    const ray=this.supportRay;
+    ray.ray.origin.set(point.x,base+29,point.z);
+    ray.ray.direction.set(0,-1,0);ray.far=58;
+    for(const hit of ray.intersectObjects(this.active.meshes,false)){
+      if(!hit.face||isPortal(hit.object.userData.node)||(!this.visible(hit.object)&&hit.object.userData.node?.type!=='RectPatch'))continue;
+      const normal=hit.face.normal.clone().applyNormalMatrix(new THREE.Matrix3().getNormalMatrix(hit.object.matrixWorld));
+      if(normal.y<0)normal.negate();
+      if(normal.y>.65)return {height:hit.point.y-base,normal};
+    }
+  };
 
   private floor(snap = false, dt = 0) {
     if (!this.active) return;
@@ -969,10 +1092,24 @@ export class WorldViewer {
     finally { for (const [material,side] of sides) material.side=side; }
   }
 
+  // Keep the network pose anchored to the original 120-unit eye height.
+  // Local movement tests use a shorter body while crouched.
+  private lowCeiling(delta?:THREE.Vector3){
+    const from=this.camera.position.clone();
+    if(delta)from.add(delta);
+    from.y-=108;
+    this.ray.set(from,new THREE.Vector3(0,1,0));
+    this.ray.far=126;
+    return this.collisionHits(this.colliders).find(hit=>this.visible(hit.object)&&
+      !isPortal(hit.object.userData.node)&&hit.object.parent?.userData.bumpable!==false)?.distance??Infinity;
+  }
+
   private clearPath(delta: THREE.Vector3) {
     const distance = delta.length();
     if (!distance) return true;
-    for (const height of [0, -60, -95]) {
+    const duck=this.walking&&this.crouch>.75;
+    if(this.modern&&this.walking&&this.grounded&&this.lowCeiling(delta)<(duck?84:126))return false;
+    for (const height of duck?[-26,-60,-95]:[0,-60,-95]) {
       this.ray.set(this.camera.position.clone().add(new THREE.Vector3(0, height, 0)), delta.clone().normalize());
       this.ray.far = distance + 18;
       const hit = this.collisionHits(this.colliders).find(value => {
@@ -998,10 +1135,15 @@ export class WorldViewer {
     return this.modern && !this.pixelated ? Math.min(this.quality==='high'?8:this.quality==='medium'?4:1,this.renderer.capabilities.getMaxAnisotropy()) : 1;
   }
   private styleScene(view:RoomScene){
+    this.refreshSky(view);
     for(const mesh of view.meshes)this.finishes.apply(mesh,this.get(mesh.userData.node?.material),this.modern,this.anisotropy(),this.quality==='high');
     this.finishes.wireframe(this.wireframe);
     if(!this.modern)releaseArchitecture(view.scene);
     else if(!view.scene.getObjectByName('expedition-structure'))view.scene.add(architecture(view.source,view.portals));
+    for(const mirror of view.meshes)if(mirror instanceof LegacyMirror){
+      const size=!this.modern?512:this.quality==='high'?768:this.quality==='low'?256:512;
+      mirror.getRenderTarget().setSize(size,size);
+    }
     for(const mesh of view.meshes){
       mesh.receiveShadow=this.modern&&!!mesh.userData.originalFinish;
       mesh.castShadow=this.modern&&mesh.userData.node?.type==='Shape'&&!mesh.userData.originalFinish;
@@ -1018,7 +1160,7 @@ export class WorldViewer {
   setModern(value:boolean){
     this.host.dataset.edition=value?'modern':'classic';
     if(this.modern===value)return;
-    this.modern=value;this.stopMovement();
+    this.modern=value;this.crouch=0;this.stopMovement();
     if(this.quality==="auto")this.resetScale();
     if(value)this.scene.add(this.fillLight);
     else this.fillLight.removeFromParent();
@@ -1026,7 +1168,7 @@ export class WorldViewer {
     this.syncLighting();
     this.setPixelated(this.pixelated);
     const avatar=this.selfAvatarId;
-    if(avatar==='penguin'||avatar==='bear'){this.selfAvatarId='';this.setSelfAvatar(avatar,this.selfOutfit);}
+    if(avatar==='penguin'||avatar==='bear'||this.selfRoot.children[0]?.userData.avatarActor||this.selfOutfit.suit){this.selfAvatarId='';this.setSelfAvatar(avatar,this.selfOutfit);}
     const players=this.lastPlayers, self=this.lastSelf;
     this.setPeers([],null);this.setPeers(players,self);
     this.resize();this.updateViewCamera();
@@ -1043,6 +1185,11 @@ export class WorldViewer {
   private resize() {
     this.lastPortalTime=-Infinity;
     const width = Math.max(1, this.host.clientWidth), height = Math.max(1, this.host.clientHeight);
+    if(this.quality==='low'){
+      const ratio=Math.min(window.devicePixelRatio,lowScale(width,height));
+      if(this.renderer.getPixelRatio()!==ratio)this.renderer.setPixelRatio(ratio);
+      this.host.dataset.renderScale=ratio.toFixed(2);
+    }
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
     this.viewCamera.aspect = this.camera.aspect;
@@ -1058,32 +1205,84 @@ export class WorldViewer {
   private portalWidth(key:string,width:number){
     const nested=key.replace(/^-[0-9]+-/,'').includes('-');
     const small=this.quality==='low'||(this.quality==='auto'&&this.modern&&this.renderer.getPixelRatio()<0.85);
-    const maxSide=nested?(small?192:384):small?512:this.modern&&this.quality==='high'?1152:768;
+    const maxSide=this.quality==='low'?(nested?128:256):nested?(small?192:384):small?384:this.modern&&this.quality==='high'?1152:768;
     return Math.max(1,Math.round(Math.min(width,maxSide,maxSide*this.camera.aspect)));
   }
 
+  private pickPlayer(point:THREE.Vector2){
+    if(!this.callbacks.player||!this.peers.size)return false;
+    this.ray.setFromCamera(point,this.viewCamera);
+    const box=new THREE.Box3(),hit=new THREE.Vector3();
+    let closest=Infinity,selected='';
+    for(const [id,group] of this.peers){
+      if(!group.visible)continue;
+      box.setFromCenterAndSize(group.position.clone().add(new THREE.Vector3(0,86,0)),new THREE.Vector3(70,172,70));
+      if(!this.ray.ray.intersectBox(box,hit))continue;
+      const distance=hit.distanceTo(this.ray.ray.origin);
+      if(distance<closest&&hit.distanceTo(this.camera.position)<=(this.modern?320:10000)){
+        closest=distance;selected=id;
+      }
+    }
+    if(!selected)return false;
+    this.ray.far=closest;
+    if(this.collisionHits(this.colliders).some(h=>this.visible(h.object)))return false;
+    const target=this.peers.get(selected)!.position.clone();
+    target.y+=86;
+    const delta=target.sub(this.camera.position);
+    this.ray.far=delta.length();
+    this.ray.set(this.camera.position,delta.normalize());
+    if(this.collisionHits(this.colliders).some(h=>this.visible(h.object)))return false;
+    this.callbacks.player(selected);
+    return true;
+  }
   private target(point:THREE.Vector2){
     this.ray.setFromCamera(point,this.viewCamera);
     this.ray.far=this.modern?this.viewCamera.position.distanceTo(this.camera.position)+320:10000;
     const hit=this.ray.intersectObjects(this.active?.meshes??[],false).find(h=>this.visible(h.object));
     if(!hit||this.modern&&hit.point.distanceTo(this.camera.position)>320)return;
-    const node=hit.object.userData.node;
-    if(node?.type==='WebPageWall'&&node.destination)return {label:'Відкрити посилання',run:()=>this.callbacks.external?.(node.destination)};
-    for(let obj:THREE.Object3D|null=hit.object;obj;obj=obj.parent){
-      const id=obj.userData.nodeId;
-      if(id&&this.get(id)?.handlers?.some(handler=>this.get(handler)?.type==='ClickSensor')){
-        return {label:'Взаємодія',run:()=>this.runtime.click(id)};
-      }
+    // The chase camera can see around corners. Verify the line of sight
+    // from the player as well, including the back faces of solid walls.
+    const start=this.camera.position.clone();
+    start.y-=this.crouch*38;
+    const ray=hit.point.clone().sub(start);
+    this.ray.far=Math.max(0,ray.length()-1);
+    this.ray.set(start,ray.normalize());
+    if(this.collisionHits(this.colliders).some(h=>h.object!==hit.object&&this.visible(h.object)&&h.object.parent?.userData.bumpable!==false))return;
+    const mesh=hit.object as THREE.Mesh;
+    const node=mesh.userData.node as LegacyObject;
+    const choices:Choice[]=[];
+    if(node?.type==='WebPageWall'&&node.destination){
+      const url=node.destination;
+      choices.push({label:'Відкрити посилання',run:()=>this.callbacks.external?.(url)});
     }
-    if(this.portals.includes(hit.object as THREE.Mesh))return {label:'Перейти',run:()=>this.travel(hit.object as THREE.Mesh,true)};
+    let primary:Choice|undefined;
+    for(let obj:THREE.Object3D|null=mesh;obj;obj=obj.parent){
+      const id=obj.userData.nodeId;
+      if(!id)continue;
+      const sensors=(this.get(id)?.handlers??[]).map(h=>this.get(h)).filter(sensor=>sensor?.type==='ClickSensor'&&sensor.actions?.length);
+      if(!sensors.length)continue;
+      for(const sensor of sensors){
+        const ids=sensor!.actions!;
+        const label=this.get(ids[0])?.name||sensor?.name||'Взаємодія';
+        choices.push({label,run:()=>this.runtime.trigger(ids)});
+      }
+      primary={label:'Взаємодія',run:()=>this.runtime.click(id)};
+      break;
+    }
+    if(this.portals.includes(mesh)&&this.destinationRoom(node)&&(node.type!=='AnimatingDoor'||mesh.parent?.userData.doorOpen)){
+      choices.push({label:'Перейти · '+(node.farRoom||'Портал'),run:()=>this.travel(mesh,true)});
+    }
+    if(!choices.length)return;
+    return {mesh,choices,...(primary??choices[0])};
   }
   interact(){
-    if(!this.preview)this.target(new THREE.Vector2())?.run();
+    if(!this.preview&&!this.pickPlayer(new THREE.Vector2()))this.target(new THREE.Vector2())?.run();
   }
   private pickObject(event: PointerEvent) {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const point = new THREE.Vector2((event.clientX - rect.left) / rect.width * 2 - 1, -(event.clientY - rect.top) / rect.height * 2 + 1);
     this.updateViewCamera();
+    if(this.pickPlayer(point))return;
     if(this.modern){this.target(point)?.run();return;}
     this.ray.setFromCamera(point, this.viewCamera);
     this.ray.far = 10_000;
@@ -1099,7 +1298,31 @@ export class WorldViewer {
     }
   }
 
-  private renderPortals(view: RoomScene | null = this.active, eye: THREE.PerspectiveCamera = this.viewCamera, prefix: number[] = []) {
+  // Portal shaders use screen coordinates. Restrict offscreen shading to
+  // the projected opening, but keep the full projection near the eye plane.
+  private portalScissor(mesh:THREE.Mesh,camera:THREE.PerspectiveCamera,target:THREE.WebGLRenderTarget){
+    target.scissorTest=false;
+    if(!this.modern)return;
+    const min=new THREE.Vector2(1,1),max=new THREE.Vector2(-1,-1);
+    const vertex=new THREE.Vector3(),uv=new THREE.Vector2();
+    for(const x of [0,1])for(const z of [0,1]){
+      vertex.set(x,0,z).applyMatrix4(mesh.matrixWorld).applyMatrix4(camera.matrixWorldInverse);
+      if(vertex.z>=-camera.near)return;
+      vertex.applyMatrix4(camera.projectionMatrix);
+      uv.set(.5+.5*vertex.x,.5+.5*vertex.y);
+      min.min(uv);max.max(uv);
+    }
+    const left=Math.max(0,Math.floor(min.x*target.width)-3);
+    const bottom=Math.max(0,Math.floor(min.y*target.height)-3);
+    const right=Math.min(target.width,Math.ceil(max.x*target.width)+3);
+    const top=Math.min(target.height,Math.ceil(max.y*target.height)+3);
+    if(right<=left||top<=bottom)return;
+    target.scissor.set(left,bottom,right-left,top-bottom);
+    target.scissorTest=true;
+  }
+
+  private idlePortal=0;
+  private renderPortals(view: RoomScene | null = this.active, eye: THREE.PerspectiveCamera = this.viewCamera, prefix: number[] = [], stagger=false) {
     if (!view || this.wireframe) return;
     let rendered = 0;
     // Nested views must never exhaust the six foreground windows. Reception
@@ -1146,11 +1369,20 @@ export class WorldViewer {
       // Per-path targets prevent feedback. Two levels show the original
       // auxiliary view rooms without unbounded recursion around room cycles.
       destination.view.portals.forEach(portal => { portal.material = portal.userData.fallback; });
-      if (depth < 1) for (const child of destination.view.portals) render(child, virtualCamera, [...path, node.id], depth + 1);
+      if (depth < 1) for (const child of destination.view.portals) {
+        const childPath=[...path,node.id];
+        const cached=this.portalMaterials.get([...childPath,child.userData.node.id].join('-'));
+        // A static foreground refresh can reuse its last nested projection.
+        // Doors and every fifth cycle still evaluate the full destination.
+        if(stagger&&cached&&Math.floor((this.idlePortal-1)/Math.max(1,windows.length))%5!==0&&child.userData.node.type!=='AnimatingDoor'){
+          child.material=cached;
+        }else render(child,virtualCamera,childPath,depth+1);
+      }
       destination.view.backgroundRoot.position.copy(virtualCamera.position);
       this.prepareView(destination.view, virtualCamera);
       const farFrame = portalFrame(destination.far.matrixWorld);
       const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3().setFromMatrixColumn(farFrame, 2), new THREE.Vector3().setFromMatrixPosition(farFrame));
+      this.portalScissor(mesh,camera,target);
       this.renderer.setRenderTarget(target); this.renderer.clippingPlanes = [];
       this.renderer.clear(); this.renderer.render(destination.view.background, virtualCamera); this.renderer.clearDepth();
       this.renderer.clippingPlanes = [plane];
@@ -1168,6 +1400,16 @@ export class WorldViewer {
     const forward=eye.getWorldDirection(new THREE.Vector3());
     const priority=(mesh:THREE.Mesh)=>new THREE.Vector3().setFromMatrixPosition(portalFrame(mesh.matrixWorld)).sub(eye.position).normalize().dot(forward);
     const windows=view.portals.map(mesh=>({mesh,score:priority(mesh)})).sort((a,b)=>b.score-a.score);
+    // Reuse other foreground windows while the camera is stationary.
+    // Always perform a complete pass after moving, resizing or changing rooms.
+    if(stagger&&windows.length&&!windows.some(({mesh})=>mesh.userData.node.type==='AnimatingDoor')){
+      const live=windows.filter(({mesh})=>mesh.material!==mesh.userData.fallback);
+      if(live.length){
+        const {mesh}=live[this.idlePortal++%live.length];
+        if(!render(mesh,eye,prefix,0))mesh.material=mesh.userData.fallback;
+        return;
+      }
+    }
     for (const {mesh} of windows) {
       mesh.material=mesh.userData.fallback;
       if (rendered < 6 && render(mesh, eye, prefix, 0)) rendered++;
@@ -1180,11 +1422,12 @@ export class WorldViewer {
     const self = players.find(player => player.id === selfId);
     if (self) {
       this.setSelfAvatar(self.avatarId,self.outfit);
-      this.selfGesture = { name:self.gesture ?? null,until:self.gestureUntil ?? 0,started:self.gestureStarted };
+      this.selfGesture = { name:self.gesture ?? null,until:self.gestureUntil ?? 0,started:self.gestureStarted,loop:self.gestureLoop,speed:self.gestureSpeed };
     }
     const others = players.filter(player => player.id !== selfId && player.roomId === this.currentRoomId);
     const ids = new Set(others.map(p => p.id));
     this.host.dataset.peers = String(others.length);
+    this.host.dataset.awayPeers=String(others.filter(p=>p.away).length);
     for (const [id, group] of this.peers) if (!ids.has(id)) {
       group.userData.disposed = true;
       group.children[0]?.userData.penguin?.dispose();
@@ -1218,7 +1461,7 @@ export class WorldViewer {
         } else if (avatar?.kind === 'skeletal') {
           sprite.visible = false;
           const owner = group;
-          void this.avatarAssets.actor(avatar,player.outfit ?? {},url=>this.texture(url,true)).then(actor=>{
+          void this.avatarAssets.actor(avatar,player.outfit ?? {},url=>this.texture(url,true),this.modern).then(actor=>{
             if (owner.userData.disposed || this.abort.signal.aborted) { actor.dispose(); return; }
             owner.remove(sprite); sprite.material.dispose(); owner.add(actor.object);
             owner.children.splice(owner.children.indexOf(actor.object),1); owner.children.unshift(actor.object);
@@ -1229,13 +1472,35 @@ export class WorldViewer {
         context.fillStyle = '#112c43cc'; context.fillRect(0, 0, 256, 48);
         context.fillStyle = '#ffffff'; context.font = '24px Tahoma'; context.textAlign = 'center'; context.fillText(player.name, 128, 33, 246);
         const texture = new THREE.CanvasTexture(label); texture.colorSpace = THREE.SRGBColorSpace;
-        const name = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest: false }));
+        const name = new THREE.Sprite(new THREE.SpriteMaterial({ map: texture, depthTest:true,depthWrite:false }));
         name.userData.label = true; name.scale.set(180, 34, 1); name.position.y = height + 30; group.add(name);
         this.peerRoot.add(group); this.peers.set(player.id, group);
       }
+      const state=player.presence??(player.away?'afk':'active');
+      if(group.userData.state!==state){
+        group.userData.state=state;
+        group.userData.away=!!player.away;
+        const tag=group.children.find(c=>c.userData.label) as THREE.Sprite;
+        const map=tag.material.map!,ctx=(map.image as HTMLCanvasElement).getContext('2d')!;
+        ctx.clearRect(0,0,256,48);
+        ctx.fillStyle=player.away?'#50381cee':'#112c43cc';ctx.fillRect(0,0,256,48);
+        ctx.fillStyle=player.away?'#ffde98':'white';
+        const prefix={afk:'AFK · ',away:'Away · ',idle:'◷ ',dnd:'DND · ',active:''}[state];
+        ctx.fillText(prefix+player.name,128,33,246);
+        map.needsUpdate=true;
+        if(state==='afk'&&!group.userData.sleep){
+          group.userData.sleep=createSleepSigns(tag.position.y,this.modern);
+          group.add(group.userData.sleep);
+        }
+        if(group.userData.sleep)group.userData.sleep.visible=state==='afk';
+      }
+      group.userData.crouch=player.crouch??0;
+      group.userData.air=player.air??false;
       group.userData.target = target; group.userData.gesture = player.gesture;
       group.userData.gestureUntil = player.gestureUntil;
       group.userData.gestureStarted = player.gestureStarted;
+      group.userData.loop=player.gestureLoop;
+      group.userData.speed=player.gestureSpeed;
       group.userData.yaw = player.yaw;
     }
   }
@@ -1246,51 +1511,82 @@ export class WorldViewer {
       group.position.lerp(group.userData.target, 1 - Math.exp(-12 * dt));
       // Multiple arrivals share one spawn. Avoid drawing a second face inside the camera.
       group.visible=group.position.distanceToSquared(this.selfRoot.position)>42*42;
+      if(!group.visible)continue;
+      const distance=group.position.distanceTo(this.viewCamera.position);
+      if(group.userData.sleep?.visible)animateSleepSigns(group.userData.sleep,time,distance,this.modern,this.avatarAnimationsEnabled&&!this.reducedMotion.matches);
       const gesture = group.userData.gestureUntil > Date.now() ? group.userData.gesture : null;
+      const phase=gesture ? gestureSeconds(group.userData.gestureStarted,group.userData.speed) : 0;
       const penguin=group.children[0]?.userData.penguin as ExpeditionPenguin|undefined;
       if(penguin){
         penguin.root.rotation.y=(group.userData.yaw??0)+Math.PI;
-        if(this.avatarAnimationsEnabled)penguin.update(dt,speed*10,gesture);
+        if(this.avatarAnimationsEnabled){
+          const {yaw,target,crouch,air,state}=group.userData;
+          const side=(target.x-group.position.x)*Math.cos(yaw)-(target.z-group.position.z)*Math.sin(yaw);
+          penguin.update(dt,speed*10,gesture,air?1:0,side*10,crouch,phase,state==='afk');
+        }
         continue;
       }
       const actor = group.children[0]?.userData.avatarActor as AvatarActor | undefined;
       if (actor) {
-        actor.object.rotation.y = (group.userData.yaw ?? 0) + Math.PI;
-        void actor.play(gesture ?? (speed > 2 ? 'walk' : 'idle'),{loop:!gesture,started:gesture ? group.userData.gestureStarted : undefined});
-        if (this.avatarAnimationsEnabled) actor.update(dt);
+        actor.setPeerDistance(distance);
+        const dx=group.userData.target.x-group.position.x,dz=group.userData.target.z-group.position.z;
+        const heading=group.userData.yaw;
+        actor.locomotion?.drive({forward:-10*(dx*Math.sin(heading)+dz*Math.cos(heading)),
+          side:10*(dx*Math.cos(heading)-dz*Math.sin(heading)),air:group.userData.air,crouch:group.userData.crouch});
+        const yaw=(group.userData.yaw??0)+Math.PI;
+        const turn=yaw-actor.object.rotation.y;
+        actor.object.rotation.y+=Math.atan2(Math.sin(turn),Math.cos(turn))*(1-Math.exp(-15*dt));
+        void actor.play(gesture ?? (speed > 2 ? 'walk' : group.userData.away?'snooze':'idle'),{loop:!gesture||group.userData.loop,speed:gesture?group.userData.speed:1,started:gesture ? group.userData.gestureStarted : undefined});
+        if(this.avatarAnimationsEnabled){
+          const elapsed=(group.userData.deferred??0)+dt;
+          if(distance>1350&&elapsed<1/15)group.userData.deferred=elapsed;
+          else{
+            group.userData.deferred=0;
+            actor.update(elapsed,this.modern&&!gesture&&speed>2?THREE.MathUtils.clamp(speed/27,.8,1.8):1);
+          }
+        }
         continue;
       }
       const sprite = group.children[0] as THREE.Sprite;
       if (!(sprite instanceof THREE.Sprite)) continue;
       if(!this.avatarAnimationsEnabled)continue;
-      sprite.position.y = sprite.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(time / 110) * 12 : 0);
-      sprite.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
+      sprite.position.y = sprite.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(phase / .11) * 12 : 0);
+      sprite.material.rotation = gesture === 'wave' ? Math.sin(phase * 10) * .15 : 0;
       sprite.scale.y = sprite.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
     }
     const self = this.selfRoot.children[0];
     const gesture = this.selfGesture.until > Date.now() ? this.selfGesture.name : null;
+    const phase=gesture ? gestureSeconds(this.selfGesture.started,this.selfGesture.speed) : 0;
     const penguin=self?.userData.penguin as ExpeditionPenguin|undefined;
     if(penguin){
       penguin.root.rotation.y=this.yaw+Math.PI;
       const p=this.camera.position,prev=this.previousSelfPosition;
       const speed=Math.hypot(p.x-prev.x,p.z-prev.z)/Math.max(.001,dt);
       const air=this.walking&&!this.grounded&&Math.abs(this.velocityY)>1;
-      if(this.avatarAnimationsEnabled)penguin.update(dt,speed,gesture,air?this.velocityY:0,this.velocity.x*Math.cos(this.yaw)-this.velocity.z*Math.sin(this.yaw));
-      this.host.dataset.selfAvatarClip=gesture??(air?'jump':speed>450?'run':speed>5?'walk':'idle');
+      if(this.avatarAnimationsEnabled)penguin.update(dt,speed,gesture,air?this.velocityY:0,this.velocity.x*Math.cos(this.yaw)-this.velocity.z*Math.sin(this.yaw),this.crouch,
+        phase,this.lastPlayers.find(p=>p.id===this.lastSelf)?.presence==='afk');
+      this.host.dataset.selfAvatarClip=gesture??(air?'jump':this.crouch>.5?'crouch':speed>450?'run':speed>5?'walk':'idle');
     }
     const actor = self?.userData.avatarActor as AvatarActor | undefined;
     if (actor) {
-      const moving = this.previousSelfPosition.distanceToSquared(this.camera.position) > .05;
+      const speed=Math.hypot(this.previousSelfPosition.x-this.camera.position.x,this.previousSelfPosition.z-this.camera.position.z)/Math.max(.001,dt);
+      const moving=speed>4;
       actor.object.rotation.y = this.yaw + Math.PI;
-      void actor.play(gesture ?? (moving ? 'walk' : 'idle'),{loop:!gesture,started:gesture?this.selfGesture.started:undefined});
-      if (this.avatarAnimationsEnabled) actor.update(dt);
+      if(actor.locomotion)actor.locomotion.probe=this.selfRoot.visible?this.footProbe:undefined;
+      actor.locomotion?.drive({
+        forward:-this.velocity.x*Math.sin(this.yaw)-this.velocity.z*Math.cos(this.yaw),
+        side:this.velocity.x*Math.cos(this.yaw)-this.velocity.z*Math.sin(this.yaw),
+        air:this.walking&&!this.grounded&&Math.abs(this.velocityY)>1,crouch:this.crouch,
+      });
+      void actor.play(gesture ?? (moving ? 'walk' : this.lastPlayers.find(p=>p.id===this.lastSelf)?.away?'snooze':'idle'),{loop:!gesture||this.selfGesture.loop,speed:gesture?this.selfGesture.speed:1,started:gesture?this.selfGesture.started:undefined});
+      if (this.avatarAnimationsEnabled) actor.update(dt,this.modern&&!gesture&&moving?THREE.MathUtils.clamp(speed/300,.65,1.85):1);
       this.host.dataset.selfAvatarClip = actor.clipId;
       this.host.dataset.avatarError = actor.error;
     }
     this.previousSelfPosition.copy(this.camera.position);
     if (self instanceof THREE.Sprite && this.avatarAnimationsEnabled) {
-      self.position.y = self.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(time / 110) * 12 : 0);
-      self.material.rotation = gesture === 'wave' ? Math.sin(time / 100) * .15 : 0;
+      self.position.y = self.userData.baseHeight / 2 + (gesture === 'dance' ? Math.sin(phase / .11) * 12 : 0);
+      self.material.rotation = gesture === 'wave' ? Math.sin(phase * 10) * .15 : 0;
       self.scale.y = self.userData.baseHeight * (gesture === 'bow' ? .7 : 1);
     }
   }
@@ -1298,7 +1594,7 @@ export class WorldViewer {
   private emitStats(fps: number) {
     this.host.dataset.drawCalls=String(this.renderer.info.render.calls);
     this.callbacks.stats({ position: [Math.round(this.camera.position.x), Math.round(-this.camera.position.z), Math.round(this.camera.position.y)],
-      meshes: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, fps, yaw: this.yaw, roomId: this.currentRoomId ?? undefined });
+      meshes: this.renderer.info.render.calls, triangles: this.renderer.info.render.triangles, fps, yaw: this.yaw, crouch:this.crouch>.5?1:0,air:this.walking&&!this.grounded&&Math.abs(this.velocityY)>1, roomId: this.currentRoomId ?? undefined });
     this.host.dataset.actionsExecuted = String(this.runtime.actionCount);
   }
 
@@ -1308,29 +1604,50 @@ export class WorldViewer {
       this.frameId=requestAnimationFrame(this.animate);
       return;
     }
-    const dt = Math.min(elapsed, 0.05);
+    const dt = simulationTime(elapsed);
     this.last = time;
     this.adaptScale(elapsed);
-    if (this.keys.has('ArrowLeft')) this.yaw += dt * 1.6;
-    if (this.keys.has('ArrowRight')) this.yaw -= dt * 1.6;
     const pad=this.modern&&!this.preview&&document.hasFocus()&&document.activeElement===this.renderer.domElement?
       navigator.getGamepads?.().find(g=>g?.mapping==='standard'):null;
+    // Avoid repeated floor raycasts on slow frames when the player is at rest.
+    const stationary=this.grounded&&!pad&&!this.keys.size&&!this.stick.lengthSq()&&!this.velocity.lengthSq();
+    const steps=stationary?1:movementSteps(dt);
+    const room=this.active;
+    for(let i=0;i<steps;i++){
+      this.moveStep(dt/steps,time,pad);
+      if(this.active!==room)break;
+    }
+    this.drawFrame(dt,time,elapsed);
+  };
+
+  private moveStep(dt:number,time:number,pad:Gamepad|null|undefined){
+    if(this.motion.lengthSq()>.0001){
+      const blend=1-Math.exp(-22*dt);
+      this.rotateCamera(this.motion.x*blend,this.motion.y*blend);
+      this.motion.multiplyScalar(1-blend);
+    }
+    if (this.keys.has('ArrowLeft')) this.yaw += dt * 1.6;
+    if (this.keys.has('ArrowRight')) this.yaw -= dt * 1.6;
     const axis=(n:number)=>Math.abs(pad?.axes[n]??0)>.16?pad!.axes[n]:0;
     if(pad){
       this.look(axis(2)*550*dt,axis(3)*550*dt);
-      if(!this.padPressed&&pad.buttons[0]?.pressed)this.interact();
+      if(!this.padPressed&&pad.buttons[0]?.pressed)this.startAction();
+      if(!this.padJump&&pad.buttons[2]?.pressed)this.jump();
     }
+    if(this.padPressed&&!pad?.buttons[0]?.pressed)this.releaseAction(!pad);
     this.padPressed=!!pad?.buttons[0]?.pressed;
+    this.padJump=!!pad?.buttons[2]?.pressed;
     const forward = Number(this.keys.has('KeyW') || this.keys.has('ArrowUp')) - Number(this.keys.has('KeyS') || this.keys.has('ArrowDown')) + this.stick.y-axis(1);
     const side = Number(this.keys.has('KeyD')) - Number(this.keys.has('KeyA')) + this.stick.x+axis(0);
     const direction = new THREE.Vector3(side * Math.cos(this.yaw) - forward * Math.sin(this.yaw), 0,
       -side * Math.sin(this.yaw) - forward * Math.cos(this.yaw));
-    const step = (this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || pad?.buttons[10]?.pressed ? 700 : 350) * dt;
+    const low=this.walking&&this.grounded&&(this.keys.has('KeyZ')||!!pad?.buttons[1]?.pressed||(this.crouch>.1&&this.lowCeiling()<126));
+    this.crouch=THREE.MathUtils.damp(this.crouch,low?1:0,16,dt);
+    if(this.crouch<.001)this.crouch=0;
+    const step = (low?135:this.keys.has('KeyB')?170:this.keys.has('ShiftLeft') || this.keys.has('ShiftRight') || pad?.buttons[10]?.pressed ? 700 : 350) * dt;
     const delta=direction.clampLength(0,1).multiplyScalar(step);
     if(this.modern && dt>0){
-      this.velocity.lerp(delta.multiplyScalar(1/dt),1-Math.exp(-(direction.lengthSq()?12:18)*dt));
-      if(this.velocity.lengthSq()<.25)this.velocity.setScalar(0);
-      delta.copy(this.velocity).multiplyScalar(dt);
+      integrateVelocity(this.velocity,delta,dt);
     }
     if (delta.lengthSq()) {
       const next = this.camera.position.clone().add(delta);
@@ -1348,6 +1665,9 @@ export class WorldViewer {
     }
     if (this.walking) this.floor(false, dt);
     else this.camera.position.y += (Number(this.keys.has('KeyE')) - Number(this.keys.has('KeyQ'))) * step;
+  }
+
+  private drawFrame(dt:number,time:number,elapsed:number){
     if(!this.preview)this.runtime.tick(dt, this.camera.position);
     this.screen.update(this.camera);
     if(this.host.dataset.screen!==String(this.screen.visible))this.host.dataset.screen=String(this.screen.visible);
@@ -1362,6 +1682,7 @@ export class WorldViewer {
       this.fillLight.position.set(p.x+90,p.y+190,p.z-90);
       this.contact.visible=this.walking&&this.selfRoot.visible&&p.y-this.floorLevel<260;
       this.contact.position.set(p.x,this.floorLevel+.9,p.z);
+      this.contact.scale.setScalar(this.selfRoot.scale.x);
       this.contact.material.opacity=THREE.MathUtils.clamp(1-(p.y-this.floorLevel-120)/150,.15,1);
     }
     if (this.avatarAnimationsEnabled) for (const [material,binding] of this.animatedMaterials) {
@@ -1372,18 +1693,29 @@ export class WorldViewer {
     this.renderedFrames++;
     // Keep windows responsive when turning, but reuse the last view while idle.
     const movingEye=!this.lastPortalEye.equals(this.viewCamera.matrixWorld);
-    if (time-this.lastPortalTime >= (movingEye?33:this.modern?400:230)) {
-      this.renderPortals();
+    const limited=this.modern&&(this.quality==='low'||this.quality==='auto'&&this.renderer.getPixelRatio()<=.65);
+    const stagger=this.modern&&!movingEye&&Number.isFinite(this.lastPortalTime)&&this.portals.length>=3;
+    if (time-this.lastPortalTime >= (movingEye?(limited?50:33):stagger?(limited?320:85):limited?600:this.modern?400:230)) {
+      this.renderPortals(this.active,this.viewCamera,[],stagger);
       this.lastPortalTime=time;
       this.lastPortalEye.copy(this.viewCamera.matrixWorld);
     }
-    this.animatePeers(dt, time);
+    this.animatePeers(Math.min(elapsed,.12), time);
     if (this.active) this.prepareView(this.active, this.viewCamera);
     this.backgroundRoot.position.copy(this.viewCamera.position);
+    const enhanced=this.modern&&this.quality==='high'&&!this.wireframe&&this.renderer.extensions.has('EXT_color_buffer_float');
+    if(enhanced){
+      this.grade??=new ExpeditionGrade();
+      this.grade.begin(this.renderer);
+    }else if(this.grade){this.grade.dispose();this.grade=undefined}
     this.renderer.clear();
     this.renderer.render(this.backgroundScene, this.viewCamera);
     this.renderer.clearDepth();
     this.renderer.render(this.scene, this.viewCamera);
+    const room=this.active?.source;
+    this.grade?.finish(this.renderer,this.viewCamera,room?.sourceWorldId==='GroundZero/groundzero.world'&&room.name==='Reception');
+    const grading=enhanced?'hdr':'off';
+    if(this.host.dataset.grade!==grading)this.host.dataset.grade=grading;
     const ready=String(!this.loadingPacket && this.pendingTextures === 0);
     if(this.host.dataset.assetsReady!==ready)this.host.dataset.assetsReady=ready;
     if (time - this.lastStats > 350) {
@@ -1391,15 +1723,17 @@ export class WorldViewer {
       if(prompt){
         const target=this.target(new THREE.Vector2());
         prompt.hidden=!target;
-        if(target)prompt.textContent=(this.bindings.KeyE[0].replace(/^Key/,''))+'  ·  '+target.label;
+        this.host.dataset.targeted=String(!!target);
+        if(target)prompt.textContent=(inputLabel(this.bindings.KeyE[0]))+'  ·  '+target.label+(target.choices.length>1?' · Утримуйте для вибору':'');
       }
       this.emitStats(elapsed > 0 ? Math.max(1,Math.round(1 / elapsed)) : 0);
       this.lastStats = time;
     }
     this.frameId = requestAnimationFrame(this.animate);
-  };
+  }
 
   dispose() {
+    clearTimeout(this.hold);
     this.mirrors.forEach(mirror => { mirror.dispose(); mirror.geometry.dispose(); }); this.mirrors.clear();
     this.disposed = true;
     this.visitGeneration++;
@@ -1411,6 +1745,7 @@ export class WorldViewer {
     this.screen.clear();
     this.audio.dispose();
     this.views.forEach(view=>releaseArchitecture(view.scene));
+    this.alpine?.dispose();
     this.sun.shadow.dispose();
     this.contact.geometry.dispose();
     this.contact.material.map?.dispose();
@@ -1436,6 +1771,7 @@ export class WorldViewer {
       if (child instanceof THREE.Sprite) child.material.dispose();
     }
     this.selfRoot.clear();
+    this.grade?.dispose();
     this.renderer.dispose();
     this.renderer.domElement.remove();
   }

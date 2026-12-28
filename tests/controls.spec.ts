@@ -21,7 +21,7 @@ test('secondary keys persist, avoid conflicts, change the camera and jump',async
   await expect.poll(()=>ui('coordinates').textContent(),{intervals:[50,80,100]}).not.toBe(start);
   await expect(ui('coordinates')).toHaveText(start!);
   await page.keyboard.press('Escape');
-  await ui('settings').click();
+  await ui('pause-settings').click();
   await ui('quality').selectOption('low');
   await expect.poll(()=>ui('world-canvas').evaluate(el=>(el as HTMLCanvasElement).width)).toBeLessThan(1440);
   const source=await browser.newPage({viewport:{width:320,height:240},recordVideo:{dir:'artifacts/fixtures'}});
@@ -34,8 +34,8 @@ test('secondary keys persist, avoid conflicts, change the camera and jump',async
   await expect(ui('viewport')).toHaveAttribute('data-screen','true');
   await ui('screen-stop').click();await expect(ui('screen-pause')).toHaveCount(0);
   await expect(ui('viewport')).toHaveAttribute('data-screen','false');
-  await ui('close-dialog').click();await ui('avatar').click();await ui('select-avatar-bear').click();await ui('save-profile').click();
-  await ui('toggle-rooms').click();
+  await ui('close-dialog').click();await ui('pause-avatar').click();await ui('select-avatar-bear').click();await ui('save-profile').click();
+  await ui('resume-play').click();
   await ui('world-canvas').focus();await page.keyboard.press('x');
   await expect(ui('viewport')).toHaveAttribute('data-self-avatar-kind','expedition');
   await expect(ui('viewport')).toHaveAttribute('data-self-avatar-visible','true');

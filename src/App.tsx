@@ -1,23 +1,27 @@
-import {Controls,bindings,mapped} from './Controls';
+import {suits,type Suit} from './ExpeditionSuit';
+import {Controls,bindings,mapped,mouseCode} from './Controls';
 import {lazy,Suspense} from 'react';
 const Studio=lazy(()=>import('./Studio').then(v=>({default:v.Studio})));
 import {Launcher} from './Launcher';
 import {usePlay} from './usePlay';
 import { useEffect, useRef, useState } from 'react';
-import { WorldViewer } from './WorldViewer';
+import { WorldViewer,type Choice } from './WorldViewer';
 import type { AvatarOutfit, AvatarSlot, ViewStats, WorldData } from './types';
 import { AvatarPreview } from './AvatarPreview';
 import { avatarSlotLabels, validOutfit } from './AvatarActor';
 import { useRoomConnection } from './useRoomConnection';
 import { saved, saveStored } from './storage';
 import { bookmarkFile, downloadJson, locationUrl, readBookmarkFile, roomFromUrl } from './navigation';
+import {Outfits} from './Outfits';
+import {MotionPicker} from './MotionPicker';
+import {UniverseMap} from './UniverseMap';
 import { RoomMap } from './RoomMap';
 import {AccountPanel,accountApi,type Account} from './AccountPanel';
 import {OnlineFriends} from './OnlineFriends';
 import {TravelStick} from './TravelStick';
 
 const initialStats: ViewStats = { position: [0, 0, 0], meshes: 0, triangles: 0, fps: 0 };
-type Panel = 'studio' | 'credits' | 'help' | 'map' | 'report' | 'avatar' | 'portals' | 'bookmarks' | 'actions' | 'external' | 'worlds' | 'settings' | 'people' | null;
+type Panel = 'peer' | 'dance' | 'choice' | 'pause' | 'keys' | 'studio' | 'credits' | 'help' | 'map' | 'report' | 'avatar' | 'portals' | 'bookmarks' | 'actions' | 'external' | 'worlds' | 'settings' | 'people' | null;
 
 export function App() {
   const [modern,setModern]=useState(()=>saved<boolean>('worlds-modern',false)===true);
@@ -37,13 +41,18 @@ export function App() {
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [query, setQuery] = useState('');
   const [stats, setStats] = useState(initialStats);
+  const [choices,setChoices]=useState<Choice[]>([]);
   const [panel, setPanel] = useState<Panel>(null);
   const [wireframe, setWireframe] = useState(() => saved('worlds-wireframe', false));
   const [pixelated, setPixelated] = useState(() => saved('worlds-pixelated', true));
+  const fromPause=useRef(false);
   const [sidebar, setSidebar] = useState(false);
   const [events, setEvents] = useState<string[]>(['Запуск браузерного перегляду…']);
   const [renderError, setRenderError] = useState('');
   const [profile, setProfile] = useState(() => saved<{name:string;avatarId:string;outfit?:AvatarOutfit}>('worlds-profile', { name: `Гість-${Math.random().toString(16).slice(2, 6)}`, avatarId: 'penguin', outfit:{} }));
+  const [peerId,setPeerId]=useState('');
+  const liveProfile=useRef(profile);
+  liveProfile.current=profile;
   const [draftName, setDraftName] = useState(profile.name);
   const [draftAvatar, setDraftAvatar] = useState(profile.avatarId);
   const [draftOutfit,setDraftOutfit] = useState<AvatarOutfit>(profile.outfit ?? {});
@@ -82,13 +91,19 @@ export function App() {
   const viewer = useRef<WorldViewer | null>(null);
   const game=usePlay(viewer,data,roomId,accountId);
   const [chatOpen,setChatOpen]=useState(false);
-  const [keys,bind]=useState(bindings);
+  const [modernKeys,bindModern]=useState(()=>bindings(true));
+  const [classicKeys,bindClassic]=useState(()=>bindings(false));
+  const keys=modern?modernKeys:classicKeys,bind=modern?bindModern:bindClassic;
+  const [danceLoop,setDanceLoop]=useState(false);
+  const [tempo,setTempo]=useState(1);
   const [video,videoName]=useState('');
   const [videoError,videoProblem]=useState('');
   useEffect(()=>{videoName('');videoProblem('')},[roomId,game.playing]);
   const [quality,setQuality]=useState(()=>saved<string>('worlds-quality','auto'));
   const [perf,showPerf]=useState(false);
   const [mouse,setMouse]=useState(()=>saved<string>('worlds-mouse','cursor'));
+  const [vertical,setVertical]=useState(()=>Math.max(.2,Math.min(3,saved('worlds-vertical',1))));
+  const [smoothLook,setSmoothLook]=useState(()=>saved<boolean>('worlds-smooth-look',false));
   const [sensitivity,setSensitivity]=useState(()=>Math.max(.2,Math.min(3,saved('worlds-sensitivity',1))));
   const [invert,setInvert]=useState(()=>saved('worlds-invert',false));
   const online = useRoomConnection(game.playing?roomId:null, profile.name, profile.avatarId, stats, data ? validOutfit(data,profile.avatarId,profile.outfit) : {}, accountId);
@@ -99,11 +114,16 @@ export function App() {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const panelTrigger = useRef<HTMLElement | null>(null);
   const roomName = data?.rooms.find(r => r.id === roomId)?.name ?? 'Завантаження';
+  const peer=online.players.find(p=>p.id===peerId);
   const currentWorldId = data?.rooms.find(r => r.id === roomId)?.worldId;
   const currentWorld = data?.worlds?.find(w => w.id === currentWorldId);
   const worldRooms = data?.rooms.filter(r => !currentWorldId || r.worldId === currentWorldId) ?? [];
   const worldName = currentWorld?.name ?? 'Ground Zero';
   const activeReport = currentWorld?.report ?? data?.report;
+  const {offer,replyDance}=online;
+  useEffect(()=>{
+    if(offer?.incoming && muted.includes(offer.name))replyDance(false);
+  },[muted,offer,replyDance]);
   const visibleMessages = online.messages.filter(m => !muted.includes(m.name) && `${m.name} ${m.text}`.toLowerCase().includes(chatQuery.toLowerCase()));
   const tracks = data?.audioTracks?.filter(t => t.worldId === currentWorldId) ?? [];
 
@@ -148,12 +168,19 @@ export function App() {
           else log(`Кімната ${name} недоступна в цьому імпорті.`);
         },
         status: log,
+        player:id=>{setPeerId(id);openPanel('peer')},
         avatar: source => {
           const name=source?.match(/^avatar:([a-z0-9_-]+)[.]/i)?.[1]?.toLowerCase();
           const original=data.avatars?.find(a=>a.id==='3d-'+name);
-          if(original){setProfile(previous=>{const next={...previous,avatarId:original.id,outfit:{}};saveStored('worlds-profile',next);return next;});log(`Обрано оригінальний персонаж: ${original.label}.`);}
-          else {if(source)log(`Цього персонажа немає в архіві: ${source}`);setPanel('avatar');}
+          const current=liveProfile.current;
+          if(!original&&source)log(`Цього персонажа немає в архіві: ${source}`);
+          setDraftName(current.name);
+          setDraftAvatar(original?.id??current.avatarId);
+          setDraftOutfit(original?{}:current.outfit??{});
+          setPreviewAnimation('idle');
+          openPanel('avatar');
         },
+        choose:items=>{setChoices(items);openPanel('choice')},
         external: url => { setExternalUrl(url); setPanel('external'); },
       });
       viewer.current = instance;
@@ -260,7 +287,7 @@ export function App() {
   }, [modern,smoothPixels,pixelated,data]);
 
   useEffect(() => {
-    if (panel) {dialogRef.current?.showModal();dialogRef.current?.scrollTo(0,0)}
+    if (panel) {dialogRef.current?.showModal();dialogRef.current?.scrollTo(0,0);if(panel==='pause')dialogRef.current?.querySelector<HTMLButtonElement>('[data-testid=resume-play]')?.focus()}
     else if (dialogRef.current?.open) dialogRef.current.close();
   }, [panel]);
 
@@ -270,55 +297,104 @@ export function App() {
   },[quality,data]);
   useEffect(()=>{
     if(viewer.current)viewer.current.bindings=keys;
-    viewer.current?.configureInput(mouse,sensitivity,invert,!game.playing);
+    viewer.current?.configureInput(mouse,sensitivity,invert,!game.playing,vertical,smoothLook);
+    saveStored('worlds-vertical',vertical);saveStored('worlds-smooth-look',smoothLook);
     saveStored('worlds-mouse',mouse);saveStored('worlds-sensitivity',sensitivity);saveStored('worlds-invert',invert);
     if(overlay){
       if(!game.playing)viewer.current?.screen.clear();
       viewer.current?.stopMovement();
       if(document.pointerLockElement)document.exitPointerLock();
     }else if(modern)viewer.current?.focus();
-  },[overlay,modern,data,mouse,invert,sensitivity,game.playing,keys]);
+  },[overlay,modern,data,mouse,invert,sensitivity,vertical,smoothLook,game.playing,keys]);
+  const releasingCursor=useRef(false);
+  useEffect(()=>{
+    if(offer?.incoming && !muted.includes(offer.name) && document.pointerLockElement){
+      releasingCursor.current=true;
+      document.exitPointerLock();
+    }
+  },[offer,muted]);
   function toggleChat(){
     setCompact(false);setSidebar(false);setChatOpen(!chatOpen);
     if(!chatOpen){setConsoleTab('chat');requestAnimationFrame(()=>shell.current?.querySelector<HTMLInputElement>('[data-testid=chat-input]')?.focus());}
   }
   useEffect(()=>{
-    if(!modern||!game.playing||panel||accountOpen)return;
+    if(!game.playing||panel||accountOpen)return;
+    const showMenu=()=>{
+      setCompact(false);setChatOpen(false);setSidebar(false);
+      openPanel('pause');
+    };
+    let locked=document.pointerLockElement!==null;
+    const lockChange=()=>{
+      const released=locked&&!document.pointerLockElement;
+      locked=!!document.pointerLockElement;
+      if(released&&releasingCursor.current){releasingCursor.current=false;return;}
+      if(released&&document.hasFocus()&&!document.querySelector('dialog[open]'))showMenu();
+    };
     const key=(e:KeyboardEvent)=>{
-      if(e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
-      if(e.code==='Escape'){
-        if(chatOpen)setChatOpen(false);
-        else if(compact)setCompact(false);
-        else setSidebar(!sidebar);
+      if(modern&&e.code==='AltLeft'&&!e.repeat&&!chatOpen&&!sidebar&&e.target instanceof HTMLCanvasElement){
+        if(document.pointerLockElement){releasingCursor.current=true;document.exitPointerLock()}
+        else if(e.target.requestPointerLock)Promise.resolve(e.target.requestPointerLock()).catch(()=>log('Клацніть у світі для огляду.'));
         return;
       }
-      if(sidebar||chatOpen||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement||e.target instanceof HTMLTextAreaElement)return;
-      if(e.code==='Enter'&&!(e.target instanceof HTMLButtonElement)){e.preventDefault();toggleChat();}
-      const code=mapped(keys,e.code);
-      if(code==='KeyH')setCompact(!compact);
+      if(e.repeat||e.ctrlKey||e.altKey||e.metaKey||e.isComposing)return;
+      if(e.code==='Escape'){
+        e.preventDefault();
+        if(chatOpen)setChatOpen(false);
+        else if(sidebar)setSidebar(false);
+        else showMenu();
+        return;
+      }
+      if((modern&&(sidebar||chatOpen))||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement||e.target instanceof HTMLTextAreaElement)return;
+      if(e.code==='Enter'&&!(e.target instanceof HTMLButtonElement)){
+        e.preventDefault();
+        if(modern)toggleChat();else shell.current?.querySelector<HTMLInputElement>('[data-testid=chat-input]')?.focus();
+      }
+      if(e.code==='Tab'&&!e.shiftKey&&e.target instanceof HTMLCanvasElement){e.preventDefault();openPanel('people');}
+      trigger(mapped(keys,e.code));
+    };
+    const mousePress=(e:MouseEvent)=>{
+      if(e.ctrlKey||e.altKey||e.metaKey||sidebar||chatOpen||!(e.target instanceof HTMLCanvasElement)||!host.current?.contains(e.target))return;
+      const raw=mouseCode(e.button);
+      if(raw)trigger(mapped(keys,raw));
+    };
+    function trigger(code:string){
+      if(modern&&code==='KeyH')setCompact(!compact);
       if(code==='KeyC')setCameraMode(cameraMode==='first'?'third':'first');
       if(code==='KeyM')openPanel('map');
       if(code==='KeyF')setAccountOpen(true);
       if(code==='KeyI')openAvatar();
-      if(code==='KeyG')toggleChat();
+      if(code==='KeyG')openPanel('dance');
     };
+    window.addEventListener('mousedown',mousePress);
     window.addEventListener('keydown',key);
-    return ()=>window.removeEventListener('keydown',key);
+    document.addEventListener('pointerlockchange',lockChange);
+    return ()=>{window.removeEventListener('mousedown',mousePress);window.removeEventListener('keydown',key);document.removeEventListener('pointerlockchange',lockChange)};
   });
   function openAvatar(){
     setDraftName(profile.name);setDraftAvatar(profile.avatarId);setDraftOutfit(profile.outfit??{});openPanel('avatar');
   }
   function openPanel(value: Panel) {
+    fromPause.current=false;
     panelTrigger.current = document.activeElement as HTMLElement;
     setPanel(value);
   }
 
   function closePanel() {
     if(panel==='studio'&&dialogRef.current?.querySelector('[data-dirty=true]')&&!confirm('Закрити без збереження?'))return;
+    if(fromPause.current){
+      fromPause.current=false;setPanel('pause');return;
+    }
     setPanel(null);
     panelTrigger.current?.focus();
   }
 
+  function pauseSection(next:Panel){
+    fromPause.current=true;setPanel(next);
+  }
+  function leaveSession(){
+    fromPause.current=false;setPanel(null);game.leave();setSidebar(false);
+    setCompact(false);setChatOpen(false);setChatText('');online.clearMessages();music.current?.pause();
+  }
   function home() {
     const reception = data?.rooms.find(r => r.name === 'Reception');
     if (reception) setRoomId(reception.id);
@@ -339,7 +415,7 @@ export function App() {
   function sendChat() {
     const text=chatText.trim(); if (!text) return;
     if (text==='/clear') { online.clearMessages(); setChatText(''); return; }
-    if (text==='/help') { log('Чат: /me дія · /say текст · /w "ім’я" текст · /clear · /where · /help'); setConsoleTab('log'); setChatText(''); return; }
+    if (text==='/help') { log('Чат: /me дія · /say текст · /w "ім’я" текст · /clear · /where · /afk · /away · /dnd · /back · /help'); setConsoleTab('log'); setChatText(''); return; }
     if (text==='/where') { log(`Ви тут: ${worldName} / ${roomName}. Посилання можна скопіювати у «Закладках».`); setConsoleTab('log'); setChatText(''); return; }
     if (online.chat(text,recipient||undefined)) { setChatText(''); online.typing(false); }
   }
@@ -359,7 +435,7 @@ export function App() {
       <button data-testid="account-open" onClick={()=>setAccountOpen(true)}>Акаунт і пошта</button>
       <button data-testid="classic-view" onClick={() => {setModern(false);setCameraMode('third');setCameraDistance(250);setFieldOfView(65);setChatHeight(110);setPixelated(true);}}>Класичний вигляд</button>
       {creator&&<button data-testid="studio-open" onClick={()=>openPanel('studio')}>WorldsShaper</button>}
-      <button data-testid="leave-game" onClick={()=>{game.leave();setSidebar(false);setCompact(false);setChatOpen(false);setChatText('');online.clearMessages();music.current?.pause();}}>Головне меню</button>
+      <button data-testid="leave-game" onClick={leaveSession}>Головне меню</button>
       <span className="menu-note">Оригінальні світи, новий браузерний клієнт</span>
     </nav>;
 
@@ -371,7 +447,7 @@ export function App() {
 
   return <main className={`player-shell ${modern?'modern':'classic'}${modern&&compact?' cinematic':''}${!game.playing?' preview':''}${chatOpen?' messaging':''}`} ref={shell}>
     {!game.playing&&<Launcher studio={creator?()=>openPanel('studio'):undefined} modern={modern} select={setModern} room={roomName} world={worldName} name={profile.name}
-      ready={game.ready&&!worldLoading&&!worldLoadError&&!renderError} problem={renderError||worldLoadError} resume={game.resume}
+      ready={game.ready&&!worldLoading&&!worldLoadError&&!renderError} problem={renderError||worldLoadError} resume={game.resume} notice={game.notice}
       play={resume=>resume?game.continueGame():game.setPlaying(true)}
       open={target=>target==='account'?setAccountOpen(true):target==='avatar'?openAvatar():openPanel(target)}/>}
     <AccountPanel open={accountOpen} onClose={()=>setAccountOpen(false)} onIdentity={accountChanged}/>
@@ -386,19 +462,29 @@ export function App() {
     <div className="addressbar"><button className="home-button" data-testid="home" aria-label="Ground Zero" title="Ground Zero" onClick={home} disabled={!data}>⌂</button><div className="history-buttons"><button data-testid="history-back" aria-label="Попередня кімната" onClick={() => historyStep(-1)} disabled={historyCursor <= 0}>‹</button><button data-testid="history-forward" aria-label="Наступна кімната" onClick={() => historyStep(1)} disabled={historyCursor >= history.length - 1}>›</button></div><span className="address-value">local://<span data-testid="current-world">{worldName}</span>/<strong data-testid="current-room">{roomName}</strong></span>
       {modern&&<button title="Приховати інтерфейс" className="focus-mode" data-testid="focus-mode" aria-pressed={compact} onClick={()=>{setCompact(!compact);setSidebar(false);}}>{compact?'HUD':'H'}</button>}
       {modern&&<button data-testid="toggle-chat" onClick={toggleChat}>Чат</button>}
-      <button data-testid="toggle-rooms" aria-expanded={sidebar} onClick={() => {if(modern&&compact)setCompact(false);setChatOpen(false);setSidebar(!sidebar);}} className="rooms-toggle">{modern?(sidebar?'Закрити':'Меню'):'Кімнати'}</button>
+      <button data-testid="toggle-rooms" aria-expanded={sidebar} onClick={() => {if(modern&&compact)setCompact(false);setChatOpen(false);setSidebar(!sidebar);}} className="rooms-toggle">{modern&&sidebar?'Закрити':'Кімнати'}</button>
+      {modern&&<button data-testid="game-menu" onClick={()=>{setChatOpen(false);setSidebar(false);openPanel('pause')}}>Меню</button>}
       <span className="local-badge" data-testid="connection-status">{online.status}</span>
     </div>
 
     <div className="workspace">
       <section className="view-column" aria-label="Перегляд світу">
-        <div className="viewport" onWheel={e=>{if(modern&&!overlay&&cameraMode==="third")setCameraDistance(d=>Math.max(120,Math.min(600,d+Math.sign(e.deltaY)*20)))}} ref={host} data-testid="viewport" onPointerDown={()=>{if(sidebar)setSidebar(false);if(chatOpen)setChatOpen(false);}}>
+        <div className="viewport" onWheel={e=>{if(!overlay&&cameraMode==="third")setCameraDistance(d=>Math.max(120,Math.min(600,d+Math.sign(e.deltaY)*20)))}} ref={host} data-testid="viewport" onPointerDown={()=>{if(sidebar)setSidebar(false);if(chatOpen)setChatOpen(false);}}>
           {!data && <div className="loading-overlay"><span className="wordmark">WORLDS</span><p>Відкриваємо Ground Zero…</p></div>}
           {renderError && <div role="alert" className="render-error">{renderError}</div>}
           {data && !renderError && <>
-            <div className="view-caption"><span className="caption-mark" /><span>{roomName}</span><span className="caption-sub">{worldName}</span></div>
+            <div key={roomId} className="view-caption"><span className="caption-mark" /><span>{roomName}</span><span className="caption-sub">{worldName}</span></div>
             <div className="view-guide">WASD — рух <span>·</span> перетягніть для огляду</div>
-            {modern&&<><TravelStick viewer={viewer}/><span className="aim"/><button className="interact" hidden data-testid="interact" onClick={()=>viewer.current?.interact()}/></>}
+            {modern&&<><TravelStick viewer={viewer}/><span className="aim"/><button className="interact" hidden data-testid="interact"
+              onPointerDown={e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);viewer.current?.startAction()}}
+              onPointerUp={()=>viewer.current?.releaseAction()} onLostPointerCapture={()=>viewer.current?.releaseAction(true)}
+              onClick={e=>{if(e.detail===0)viewer.current?.interact()}}/>
+              {!overlay&&walking&&<div className="touch-actions">
+                <button data-testid="touch-jump" aria-label="Стрибок" onClick={()=>viewer.current?.jump()}>↑</button>
+                <button data-testid="touch-crouch" aria-label="Присісти" onPointerDown={e=>{e.preventDefault();e.currentTarget.setPointerCapture(e.pointerId);viewer.current?.setKey('KeyZ',true)}}
+                  onLostPointerCapture={()=>viewer.current?.setKey('KeyZ',false)}
+                  onKeyDown={e=>{if(e.key===' ')viewer.current?.setKey('KeyZ',true)}} onKeyUp={()=>viewer.current?.setKey('KeyZ',false)} onBlur={()=>viewer.current?.setKey('KeyZ',false)}>↓</button>
+              </div>}</>}
             {minimap && roomId !== null && <RoomMap data={data} roomId={roomId} stats={stats} players={online.players} onPortal={id=>viewer.current?.goPortal(id)}/>}
           </>}
         </div>
@@ -474,7 +560,7 @@ export function App() {
             if(modern)setChatOpen(true);setRecipient(player.id);setConsoleTab('chat');setSidebar(false);
           }}/>
         <details className="online-users" data-testid="online-users"><summary data-testid="online-users-toggle">У кімнаті: {online.players.length}</summary><ul>{online.players.map(player => <li key={player.id} data-testid={`player-${player.name}`}>
-          <span>{player.name}{player.id === online.selfId ? ' (ви)' : ''}{player.away?' · відійшов':''}</span>{player.id !== online.selfId && <span className="player-actions"><button data-testid={`whisper-${player.name}`} onClick={() => { setRecipient(player.id); setConsoleTab('chat'); }}>Приватно</button><button data-testid={`mute-${player.name}`} aria-pressed={muted.includes(player.name)} onClick={() => toggleMute(player.name)}>{muted.includes(player.name) ? 'Читати' : 'Ігнорувати'}</button></span>}
+          <span>{player.name}{player.id === online.selfId ? ' (ви)' : ''}{player.presence==='dnd'?' · не турбувати':player.presence==='afk'?' · AFK':player.away?' · відійшов':player.presence==='idle'?' · без руху':''}</span>{player.id !== online.selfId && <span className="player-actions"><button data-testid={`whisper-${player.name}`} onClick={() => { setRecipient(player.id); setConsoleTab('chat'); }}>Приватно</button><button data-testid={`mute-${player.name}`} aria-pressed={muted.includes(player.name)} onClick={() => toggleMute(player.name)}>{muted.includes(player.name) ? 'Читати' : 'Ігнорувати'}</button></span>}
         </li>)}</ul></details>
         <div className="import-summary"><span>ВІДНОВЛЕНО З АРХІВУ</span><strong>{activeReport?.modelsConverted ?? '—'} моделей <i>/</i> {activeReport?.texturesConverted ?? '—'} текстур</strong><button data-testid="import-details" onClick={() => openPanel('report')}>Деталі імпорту</button></div>
         <button className="rail-map" data-testid="rail-map" onClick={()=>openPanel('map')} disabled={!data} aria-label="Відкрити карту світів"><span className="rail-map-crop"><img src="/imported/ui/groundzero-map.gif" alt=""/></span><span>Universe Map</span></button>
@@ -487,16 +573,58 @@ export function App() {
       <output data-testid="coordinates" aria-label="Координати">X {stats.position[0]} · Y {stats.position[1]} · Z {stats.position[2]}</output>
       <span className="render-stats" data-testid="render-stats">{stats.triangles.toLocaleString('uk-UA')} трикутників · {stats.fps} FPS</span>
     </footer>
+    {game.playing && offer && !muted.includes(offer.name) &&
+      <aside className="dance-offer" data-testid="dance-offer" aria-live="polite">
+        <span>{offer.incoming ? `${offer.name} запрошує вас танцювати разом` : `Чекаємо на відповідь від ${offer.name}`}</span>
+        {offer.incoming && <button data-testid="dance-accept" onClick={()=>replyDance(true)}>Танцювати</button>}
+        <button data-testid="dance-cancel" onClick={()=>replyDance(false)}>{offer.incoming?'Відхилити':'Скасувати'}</button>
+      </aside>}
+    {game.playing&&online.isAway&&<button className="away-return" data-testid="away-return" onClick={()=>online.away(false)}>AFK · Повернутися</button>}
     {perf&&game.playing&&!compact&&<output className="perf">{stats.fps} FPS · {stats.meshes} викликів · {stats.triangles} трикутників · {host.current?.dataset.portalViews} порталів</output>}
     {online.voice.active&&<button className="mic" data-testid="mic" aria-pressed={online.voice.talk} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);online.voice.speak(true)}} onLostPointerCapture={()=>online.voice.speak(false)}>V · {online.voice.talk?'Говорите':'Мікрофон підключено'}</button>}
     </div>
 
-    <dialog ref={dialogRef} data-testid="info-dialog" onCancel={event => { event.preventDefault(); closePanel(); }} onClick={event => { if (event.target === event.currentTarget) closePanel(); }}>
-      <div className="dialog-title"><h1>{{ studio:'WorldsShaper', credits:'Про гру', help: 'Керування світом', map: 'Оригінальна карта Ground Zero', report: 'Звіт відновлення', avatar: 'Ваш персонаж', portals: 'Переходи цієї кімнати', bookmarks: 'Ваші закладки', actions: 'Інтерактивні об’єкти', external: 'Посилання зі старого світу', worlds: 'Каталог світів', settings: 'Налаштування', people:'Люди й кімнати' }[panel ?? 'help']}</h1><button data-testid="close-dialog" aria-label="Закрити" onClick={closePanel}>×</button></div>
+    <dialog aria-labelledby="panel-title" ref={dialogRef} data-testid="info-dialog" onCancel={event => { event.preventDefault(); closePanel(); }} onClick={event => { if (event.target === event.currentTarget) closePanel(); }}>
+      <div className="dialog-title"><h2 id="panel-title">{{ peer:'Гравець', dance:'Рухи й присутність', choice:'Виберіть дію', pause:'Меню гри', keys:'Призначення клавіш', studio:'WorldsShaper', credits:'Про гру', help: 'Керування світом', map: modern?'Universe Map':'Оригінальна карта Ground Zero', report: 'Звіт відновлення', avatar: 'Ваш персонаж', portals: 'Переходи цієї кімнати', bookmarks: 'Ваші закладки', actions: 'Інтерактивні об’єкти', external: 'Посилання зі старого світу', worlds: 'Каталог світів', settings: 'Налаштування', people:'Люди й кімнати' }[panel ?? 'help']}</h2><button data-testid="close-dialog" aria-label="Закрити" onClick={closePanel}>×</button></div>
       <div className="dialog-body">
+        {panel==='dance'&&<section className="steps">
+
+          <label>Темп<select data-testid="motion-speed" value={tempo} onChange={e=>setTempo(Number(e.target.value))}>{[.75,1,1.25,1.5].map(v=><option key={v} value={v}>{v}×</option>)}</select></label>
+          <button data-testid="motion-loop" aria-pressed={danceLoop} onClick={()=>setDanceLoop(!danceLoop)}>↻ {danceLoop?'Повторювати':'Один раз'}</button>
+          {data&&<MotionPicker data={data} modern={modern} profile={profile}
+            play={id=>{if(online.emote(id,false,danceLoop,tempo))closePanel()}}/>}
+          <button data-testid="step-stop" onClick={()=>{online.emote(null);closePanel()}}>Завершити рух</button>
+          <button data-testid="step-away" aria-pressed={online.isAway} onClick={()=>{online.emote(null);online.away(!online.isAway);closePanel()}}>{online.isAway?'Повернутися':'Відійти · AFK'}</button>
+        </section>}
+        {panel==='choice'&&<div className="destination-list">{choices.map((choice,i)=>
+          <button key={i} data-testid={'choice-'+i} onClick={()=>{closePanel();choice.run()}}>{choice.label}</button>
+        )}</div>}
+        {panel==='pause'&&<section className="pause-menu" data-testid="pause">
+          <div className="pause-location"><span>{worldName} / {roomName}</span><small>{online.status}</small></div>
+          <button data-testid="resume-play" onClick={closePanel}>Повернутися до гри <kbd>Esc</kbd></button>
+          <div className="editions" role="group" aria-label="Версія гри">
+            <button data-testid="edition-classic" aria-pressed={!modern} onClick={()=>setModern(false)}><strong>Класична</strong><span>WorldsPlayer</span></button>
+            <button data-testid="edition-modern" aria-pressed={modern} onClick={()=>setModern(true)}><strong>Сучасна</strong><span>Expedition</span></button>
+          </div>
+          <button data-testid="pause-keys" onClick={()=>pauseSection('keys')}>Клавіші {modern?'Expedition':'Classic'}</button>
+          <button data-testid="pause-settings" onClick={()=>pauseSection('settings')}>Налаштування графіки, миші й звуку</button>
+          <button data-testid="pause-dances" onClick={()=>openPanel('dance')}>Рухи й присутність · G</button>
+          <button data-testid="pause-avatar" onClick={()=>{openAvatar();fromPause.current=true}}>Персонаж</button>
+          <button data-testid="pause-map" onClick={()=>pauseSection('map')}>Карта</button>
+          <button data-testid="pause-people" onClick={()=>pauseSection('people')}>Гравці онлайн</button>
+          <button data-testid="pause-social" onClick={()=>{closePanel();setAccountOpen(true)}}>Друзі та обліковий запис</button>
+          <button data-testid="pause-rooms" onClick={()=>{closePanel();setSidebar(true)}}>Вибрати кімнату</button>
+          <button data-testid="pause-leave" onClick={leaveSession}>Вийти до головного меню</button>
+        </section>}
+        {panel==='keys'&&<div className="settings-panel"><Controls modern={modern} expanded keys={keys} apply={bind}/></div>}
         {panel==='studio'&&creator&&<Suspense fallback="Завантаження…"><Studio key={accountId}/></Suspense>}
         {panel==='credits'&&<p>Worlds Browser Restoration · Клієнт спільноти на React і Three.js. Світи та графіка з локального архіву WorldsPlayer від Worlds Inc. Гра використовує незалежний сервер кімнат.</p>}
-        {panel === 'people' && <><p data-testid="directory-total">У мережі: {online.directory?.online ?? 0}. Гостьові сеанси локального сервера.</p><label>Знайти кімнату або світ<input data-testid="people-search" type="search" value={peopleQuery} onChange={e=>setPeopleQuery(e.target.value)}/></label><div className="directory-list">{online.directory?.rooms.filter(r=>`${r.name} ${r.worldName}`.toLowerCase().includes(peopleQuery.toLowerCase())).sort((a,b)=>b.online-a.online||a.worldName.localeCompare(b.worldName)||a.name.localeCompare(b.name)).map(r=><button data-testid={`directory-room-${r.id}`} key={r.id} onClick={()=>{setRoomId(r.id);setQuery('');closePanel();}}><strong>{r.name}</strong><span>{r.worldName} · {r.online} гравців<code className="directory-world-id">{r.worldId}</code></span></button>)}</div>{!online.directory&&<p>Зачекайте підключення до сервера.</p>}</>}
+        {panel === 'people' && <><div className="room-peers">
+          {online.players.filter(p=>p.id!==online.selfId).map(p=>
+            <button key={p.id} data-testid={`room-peer-${p.name}`} onClick={()=>{setPeerId(p.id);openPanel('peer')}}>
+              {p.name}{p.away?' · AFK':p.presence==='dnd'?' · DND':''}
+            </button>)}
+        </div><p data-testid="directory-total">У мережі: {online.directory?.online ?? 0}. Гостьові сеанси локального сервера.</p><label>Знайти кімнату або світ<input data-testid="people-search" type="search" value={peopleQuery} onChange={e=>setPeopleQuery(e.target.value)}/></label><div className="directory-list">{online.directory?.rooms.filter(r=>`${r.name} ${r.worldName}`.toLowerCase().includes(peopleQuery.toLowerCase())).sort((a,b)=>b.online-a.online||a.worldName.localeCompare(b.worldName)||a.name.localeCompare(b.name)).map(r=><button data-testid={`directory-room-${r.id}`} key={r.id} onClick={()=>{setRoomId(r.id);setQuery('');closePanel();}}><strong>{r.name}</strong><span>{r.worldName} · {r.online} гравців<code className="directory-world-id">{r.worldId}</code></span></button>)}</div>{!online.directory&&<p>Зачекайте підключення до сервера.</p>}</>}
         {panel === 'worlds' && <>
           <p>Імпортовано: {data?.worlds?.length ?? 1} світів, {data?.rooms.length ?? 0} кімнат. Каталог містить {data?.catalog?.length ?? 0} файлів архіву. Зауваження до ресурсів і відтворення наведені у звіті кожного світу.</p>
           <label className="catalog-search">Пошук світу<input data-testid="world-search" type="search" value={worldQuery} onChange={event => setWorldQuery(event.target.value)} placeholder="Назва або шлях у архіві…" /></label>
@@ -515,18 +643,20 @@ export function App() {
           <p>Вибір зберігається на цьому пристрої. Обидві версії використовують спільні кімнати й чат.</p>
           <h2>Графіка</h2>
           <label>Якість рендерингу й порталів<select data-testid="quality" value={quality} onChange={e=>setQuality(e.target.value)}>
-            <option value="auto">Авто</option><option value="low">Низька</option><option value="medium">Середня</option><option value="high">Висока</option>
+            <option value="auto">Авто</option><option value="low">Низька · слабкі ПК</option><option value="medium">Середня</option><option value="high">Висока</option>
           </select></label>
           <button data-testid="performance" aria-pressed={perf} onClick={()=>showPerf(!perf)}>Показники продуктивності</button>
           <button data-testid="settings-fullscreen" onClick={()=>void toggleFullscreen()}>{fullScreen?'Вийти з повного екрана':'На весь екран'}</button>
           <h2>Керування</h2>
-          <Controls keys={keys} apply={bind}/>
+          <Controls modern={modern} keys={keys} apply={bind}/>
           <label>Миша<select data-testid="mouse-mode" value={mouse} onChange={e=>setMouse(e.target.value)}>
             <option value="cursor">Курсор і перетягування</option><option value="lock">Вільний огляд після кліку</option><option value="hybrid">Гібридний · права кнопка</option>
           </select></label>
-          <label>Чутливість {sensitivity.toFixed(1)}×<input data-testid="sensitivity" type="range" min=".2" max="3" step=".1" value={sensitivity} onChange={e=>setSensitivity(+e.target.value)}/></label>
+          <label>Чутливість по горизонталі {sensitivity.toFixed(1)}×<input data-testid="sensitivity" type="range" min=".2" max="3" step=".1" value={sensitivity} onChange={e=>setSensitivity(+e.target.value)}/></label>
+          <label>Чутливість по вертикалі {vertical.toFixed(1)}×<input data-testid="vertical" type="range" min=".2" max="3" step=".1" value={vertical} onChange={e=>setVertical(+e.target.value)}/></label>
+          <button data-testid="smooth-look" aria-pressed={smoothLook} onClick={()=>setSmoothLook(!smoothLook)}>Згладжування огляду · {smoothLook?'Так':'Ні'}</button>
           <button data-testid="invert-y" aria-pressed={invert} onClick={()=>setInvert(!invert)}>Інверсія Y · {invert?'Так':'Ні'}</button>
-          <p>Типові клавіші Expedition · Пробіл стрибок · E взаємодія · C камера · I персонаж · M карта · F друзі · H інтерфейс · Enter чат · Esc меню</p>
+          <p>Типові клавіші Expedition · Пробіл стрибок · Z присісти · B повільний крок · E взаємодія · C камера · I персонаж · M карта · F друзі · H інтерфейс · Enter чат · Esc меню</p>
           <h2>Камера і навігація</h2><label>Режим камери<select data-testid="camera-setting" value={cameraMode} onChange={e=>setCameraMode(e.target.value==='third'?'third':'first')}><option value="first">Від першої особи</option><option value="third">Від третьої особи</option></select></label><label>Поле зору: {fieldOfView}°<input data-testid="field-of-view" type="range" min="45" max="100" value={fieldOfView} onChange={e=>setFieldOfView(Number(e.target.value))}/></label><label>Відстань камери: {cameraDistance}<input data-testid="camera-distance" type="range" min="120" max="600" step="10" value={cameraDistance} onChange={e=>setCameraDistance(Number(e.target.value))}/></label><button data-testid="settings-minimap" aria-pressed={minimap} onClick={()=>setMinimap(!minimap)}>Мінікарта: {minimap?'увімкнена':'вимкнена'}</button><p>Мінікарта — спрощена проєкція стін і порталів із файлу кімнати. Рухомі об’єкти на ній не анімуються. Налаштування зберігаються у вашому браузері.</p>
           <h2>Оригінальний звук і музика</h2><button data-testid="sound-toggle" aria-pressed={sound} onClick={() => { const enabled = !sound; setSound(enabled); viewer.current?.setAudio(enabled, volume); if (enabled && track) void music.current?.play().catch(() => log('Не вдалося почати відтворення.')); }}>Звук: {sound ? 'увімкнений' : 'вимкнений'}</button>
           <label>Гучність <output>{Math.round(volume * 100)}%</output><input data-testid="sound-volume" type="range" min="0" max="1" step="0.05" value={volume} onChange={event => { const next = Number(event.target.value); setVolume(next); saveStored('worlds-volume', next); }} /></label>
@@ -550,14 +680,34 @@ export function App() {
           <p role="status">{online.voice.error||online.error}</p>
           <h2>Чат</h2><label>Висота панелі: {chatHeight} px<input data-testid="chat-height" type="range" min="110" max="400" step="10" value={chatHeight} onChange={event => setChatHeight(Number(event.target.value))} /></label>
           <p>Панель також можна змінювати перетягуванням межі над чатом або стрілками на цій межі.</p>
-          <label>Пошук у повідомленнях<input data-testid="chat-search" type="search" value={chatQuery} onChange={e=>setChatQuery(e.target.value)}/></label><button data-testid="chat-export" onClick={()=>downloadJson({world:currentWorldId,room:roomName,messages:visibleMessages},'worlds-chat.json')}>Завантажити видимий чат JSON</button><button data-testid="chat-clear" onClick={()=>online.clearMessages()}>Очистити лише мій екран</button><p>Команди: /me дія, /say текст, /w "ім’я з пробілами" текст, /wave, /dance, /bow, /afk, /back, /clear, /where, /help. Експорт містить лише видимі вам повідомлення поточного сеансу.</p>
+          <label>Пошук у повідомленнях<input data-testid="chat-search" type="search" value={chatQuery} onChange={e=>setChatQuery(e.target.value)}/></label><button data-testid="chat-export" onClick={()=>downloadJson({world:currentWorldId,room:roomName,messages:visibleMessages},'worlds-chat.json')}>Завантажити видимий чат JSON</button><button data-testid="chat-clear" onClick={()=>online.clearMessages()}>Очистити лише мій екран</button><p>Команди: /me дія, /say текст, /w "ім’я з пробілами" текст, /wave, /dance, /bow, /afk, /away, /dnd, /back, /clear, /where, /help. Експорт містить лише видимі вам повідомлення поточного сеансу.</p>
           <h2>Ігноровані імена</h2><p>Повідомлення цих імен приховані лише у вашому браузері. Це локальний фільтр за іменем, а не блокування облікового запису.</p>{muted.length ? muted.map(name => <button key={name} data-testid={`unmute-${name}`} onClick={() => toggleMute(name)}>Знову читати: {name}</button>) : <p>Список порожній.</p>}
         </div>}
         {panel === 'help' && <><p>Натисніть на світ, щоб передати йому керування.</p><dl className="key-guide"><dt>W / S</dt><dd>Уперед / назад</dd><dt>A / D</dt><dd>Рух убік</dd><dt>← / →</dt><dd>Поворот камери</dd><dt>Миша / дотик</dt><dd>Перетягніть для огляду</dd><dt>Q / E</dt><dd>Нижче / вище в режимі «Політ»</dd><dt>Shift</dt><dd>Швидший рух</dd></dl><p>Крізь внутрішні портали можна пройти або натиснути на них. Меню «Переходи» показує доступні виходи. На інтерактивні об’єкти можна натискати; двері реагують на наближення.</p><p>«Ходьба» вмикає підлогу й гравітацію; «Політ» дозволяє вільний огляд. Чат працює між відкритими браузерами в одній кімнаті. У меню «Персонаж» змініть ім’я, оберіть 3D-аватар і приміряйте вбрання. Рухи й пози доступні над чатом; власного персонажа видно з камерою від третьої особи.</p><p className="dialog-note">Меню «Світи» відкриває каталог та імпортовані світи. Звук, музика й висота чату налаштовуються в «Налаштуваннях». Локальний сервер не підключений до історичної мережі Worlds.</p></>}
         {panel === 'avatar' && <form className="profile-form" onSubmit={async event => { event.preventDefault(); const next = { name: draftName.trim().slice(0, 24) || profile.name, avatarId: draftAvatar, outfit:data ? validOutfit(data,draftAvatar,draftOutfit) : {} }; if(await persistProfile(next))closePanel(); }}>
           <label>Ім’я у світі<input data-testid="profile-name-input" value={draftName} maxLength={24} required onChange={event => setDraftName(event.target.value)} /></label>
           <p>Оригінальні 3D-персонажі WorldsPlayer</p><div className="avatar-grid skeletal-grid">{data?.avatars?.filter(a=>a.kind==='skeletal').map(avatar => <button type="button" key={avatar.id} data-testid={`select-avatar-${avatar.id}`} aria-pressed={draftAvatar === avatar.id} onClick={() => {setDraftAvatar(avatar.id);setDraftOutfit({});setPreviewAnimation('idle');}}><span className="avatar-3d-icon" aria-hidden="true">♙</span><strong>{avatar.label}</strong><small>{avatar.joints} суглобів</small></button>)}</div>
-          {data&&data.avatars?.find(a=>a.id===draftAvatar)?.kind==='skeletal'&&<div className="wardrobe-layout"><AvatarPreview data={data} avatarId={draftAvatar} outfit={draftOutfit} animation={previewAnimation}/><div className="wardrobe-options"><p>Гардероб: поєднуйте оригінальні частини сумісних персонажів.</p>{(Object.keys(avatarSlotLabels) as AvatarSlot[]).map(slot=><label key={slot}>{avatarSlotLabels[slot]}<select data-testid={`wardrobe-${slot}`} value={draftOutfit[slot]??draftAvatar} onChange={event=>setDraftOutfit(previous=>validOutfit(data,draftAvatar,{...previous,[slot]:event.target.value}))}>{data.avatars?.filter(a=>a.kind==='skeletal'&&a.bodyType===data.avatars?.find(v=>v.id===draftAvatar)?.bodyType).map(a=><option key={a.id} value={a.id}>{a.label}{a.id===draftAvatar?' · оригінал':''}</option>)}</select></label>)}<button type="button" data-testid="wardrobe-reset" onClick={()=>setDraftOutfit({})}>Повернути оригінальне вбрання</button><label>Приміряти рух<select data-testid="avatar-preview-animation" value={previewAnimation} onChange={event=>setPreviewAnimation(event.target.value)}><option value="idle">Спокій</option><option value="walk">Ходьба</option><option value="wave">Помахати</option><option value="bow">Уклін</option>{data.avatarAnimations?.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select></label><p className="wardrobe-note">Збережене вбрання видно іншим гравцям. У грі перемкніть камеру на вигляд від третьої особи, щоб побачити себе.</p></div></div>}
+          {data&&data.avatars?.find(a=>a.id===draftAvatar)?.kind==='skeletal'&&<div className="wardrobe-layout"><AvatarPreview modern={modern} data={data} avatarId={draftAvatar} outfit={draftOutfit} animation={previewAnimation}/><div className="wardrobe-options">
+            {modern&&<div className="suits"><strong>Expedition</strong>
+              {(Object.keys(suits) as Suit[]).map(id=><button type="button" key={id} data-testid={'suit-'+id} aria-pressed={draftOutfit.suit===id}
+                onClick={()=>setDraftOutfit({...draftOutfit,suit:id})}>
+                {suits[id].colors.map(c=><i key={c} style={{background:'#'+c.toString(16).padStart(6,'0')}}/>)}{suits[id].name}</button>)}
+              {draftOutfit.suit&&<>
+                <label>Рюкзак<select data-testid="suit-pack" value={draftOutfit.pack??'trail'} onChange={e=>setDraftOutfit({...draftOutfit,pack:e.target.value==='none'?'none':'trail'})}>
+                  <option value="trail">Експедиційний</option><option value="none">Без рюкзака</option>
+                </select></label>
+                {(['trousers','boots'] as const).map(slot=><label key={slot}>{slot==='boots'?'Черевики':'Штани'}
+                  <select data-testid={'suit-'+slot} value={draftOutfit[slot]??''} onChange={e=>setDraftOutfit({...draftOutfit,[slot]:e.target.value||undefined})}>
+                    <option value="">До куртки</option>
+                    {Object.entries(suits).map(([id,suit])=><option key={id} value={id}>{suit.name}</option>)}
+                  </select>
+                </label>)}
+              </>}
+              {draftOutfit.suit&&<label>Колір деталей<input data-testid="suit-accent" type="color" value={draftOutfit.accent??'#'+suits[draftOutfit.suit].colors[2].toString(16).padStart(6,'0')} onChange={e=>setDraftOutfit({...draftOutfit,accent:e.target.value})}/></label>}
+              <button type="button" data-testid="suit-off" aria-pressed={!draftOutfit.suit} onClick={()=>setDraftOutfit({...draftOutfit,suit:undefined,accent:undefined,boots:undefined,trousers:undefined,pack:undefined})}>Без костюма</button>
+            </div>}
+            {modern&&<Outfits key={accountId+draftAvatar} data={data} account={accountId} avatar={draftAvatar} outfit={draftOutfit} change={setDraftOutfit}/>}
+            <p>Гардероб: поєднуйте оригінальні частини сумісних персонажів.</p>{(Object.keys(avatarSlotLabels) as AvatarSlot[]).map(slot=><label key={slot}>{avatarSlotLabels[slot]}<select data-testid={`wardrobe-${slot}`} value={draftOutfit[slot]??draftAvatar} onChange={event=>setDraftOutfit(previous=>validOutfit(data,draftAvatar,{...previous,[slot]:event.target.value}))}>{data.avatars?.filter(a=>a.kind==='skeletal'&&a.bodyType===data.avatars?.find(v=>v.id===draftAvatar)?.bodyType).map(a=><option key={a.id} value={a.id}>{a.label}{a.id===draftAvatar?' · оригінал':''}</option>)}</select></label>)}<button type="button" data-testid="wardrobe-reset" onClick={()=>setDraftOutfit({})}>Повернути оригінальне вбрання</button><label>Приміряти рух<select data-testid="avatar-preview-animation" value={previewAnimation} onChange={event=>setPreviewAnimation(event.target.value)}><option value="idle">Спокій</option><option value="walk">Ходьба</option><option value="wave">Помахати</option><option value="bow">Уклін</option>{data.avatarAnimations?.map(a=><option key={a.id} value={a.id}>{a.label}</option>)}</select></label><p className="wardrobe-note">Збережене вбрання видно іншим гравцям. У грі перемкніть камеру на вигляд від третьої особи, щоб побачити себе.</p></div></div>}
           <p>{modern?'Галерея · пінгвін і ведмідь мають моделі Expedition':'Аватари-зображення з оригінальної галереї'}</p><div className="avatar-grid">{data?.avatars?.filter(a=>a.kind!=='skeletal').map(avatar => <button type="button" key={avatar.id} data-testid={`select-avatar-${avatar.id}`} aria-pressed={draftAvatar === avatar.id} onClick={() => {setDraftAvatar(avatar.id);setDraftOutfit({});}}><img src={avatar.url} alt="" /><span>{avatar.label}</span></button>)}</div>
           <button className="dialog-action" data-testid="save-profile" type="submit">Зберегти персонажа</button>
         </form>}
@@ -565,7 +715,17 @@ export function App() {
         {panel === 'bookmarks' && <><button className="dialog-action" data-testid="bookmark-dialog-current" onClick={toggleBookmark}>{roomId !== null && bookmarks.includes(roomId) ? 'Прибрати поточну кімнату із закладок' : 'Зберегти поточну кімнату'}</button><div className="bookmark-tools"><button data-testid="share-place" onClick={()=>void sharePlace()}>Скопіювати місце</button><button data-testid="bookmarks-export" disabled={!data||!bookmarks.length} onClick={()=>data&&downloadJson(bookmarkFile(data,bookmarks),'worlds-bookmarks.json')}>Експорт закладок</button><label>Імпорт JSON<input data-testid="bookmarks-import" type="file" accept="application/json,.json" onChange={event=>{void importBookmarks(event.target.files?.[0]);event.target.value='';}}/></label></div><p data-testid="place-notice" className="place-notice" role="status">{placeNotice}</p><p>Посилання відкриває світ, кімнату й координати на цьому ж сервері. Закладки переносяться за назвами світів і кімнат, а не випадковими номерами.</p><div className="destination-list">{bookmarks.map(id => { const room = data?.rooms.find(r => r.id === id); return room && <div className="bookmark-row" key={id}><button data-testid={`bookmark-${id}`} aria-label={room.name} onClick={() => { setRoomId(id); closePanel(); }}>{room.name}<span>{data?.worlds?.find(w=>w.id===room.worldId)?.name??room.worldId}</span></button><button data-testid={`bookmark-remove-${id}`} aria-label={`Прибрати ${room.name}`} onClick={()=>{const next=bookmarks.filter(v=>v!==id);setBookmarks(next);saveStored('worlds-bookmarks',next);}}>×</button></div>; })}</div>{!bookmarks.length && <p>Збережених кімнат поки немає.</p>}</>}
         {panel === 'actions' && <><p>Дії цих об’єктів запускаються так само, як натискання на них у світі.</p><div className="destination-list">{actionOptions.map(action => <button key={action.id} data-testid={`action-${action.id}`} onClick={() => { viewer.current?.activateObject(action.id); closePanel(); }}>{action.name}</button>)}</div>{!actionOptions.length && <p>У цій кімнаті немає об’єктів із дією натискання. Автоматичні дії й анімації працюють окремо.</p>}</>}
         {panel === 'external' && <><p>Оригінальний об’єкт веде за адресою:</p><p className="external-address">{externalUrl}</p>{/^https?:\/\//i.test(externalUrl) && <a data-testid="open-external" href={externalUrl} target="_blank" rel="noopener noreferrer">Відкрити в новій вкладці</a>}<p>Стара адреса могла змінитися від часу створення світу.</p></>}
-        {panel === 'map' && <><div className="original-map-crop"><img className="original-map" src="/imported/ui/groundzero-map.gif" alt="Оригінальна панель переходів між світами з архіву WorldsPlayer" /></div><p>Оригінальна панель переходів. Оберіть імпортований світ нижче або знайдіть інші в меню «Світи».</p><div className="destination-list">{data?.worlds?.map(w => <button key={w.id} data-testid={`map-world-${w.id}`} onClick={() => visitWorld(w.id)}>{w.name}<span>{w.rooms.length} кімнат · {w.id}</span></button>)}</div></>}
+        {panel==='map'&&data&&<UniverseMap data={data} modern={modern} current={currentWorldId} directory={online.directory}
+          visit={id=>{fromPause.current=false;visitWorld(id)}} back={historyCursor>0?()=>{historyStep(-1);fromPause.current=false;closePanel()}:undefined}/>}
+        {panel==='peer'&&(peer?<section className="steps">
+          <strong>{peer.name}</strong><span>{peer.presence} · {data?.avatars?.find(a=>a.id===peer.avatarId)?.label}</span>
+          {peer.outfit?.suit&&<p>Expedition · {suits[peer.outfit.suit].name} {peer.outfit.accent}</p>}
+          <button data-testid="peer-whisper" onClick={()=>{closePanel();setRecipient(peer.id);setConsoleTab('chat');setCompact(false);if(modern)setChatOpen(true);requestAnimationFrame(()=>shell.current?.querySelector<HTMLInputElement>('[data-testid=chat-input]')?.focus())}}>Приватне повідомлення</button>
+          <button data-testid="peer-dance" disabled={!!offer || !!peer.away || peer.presence==='dnd' || muted.includes(peer.name)}
+            onClick={()=>{if(online.inviteDance(peer.id))closePanel()}}>Запросити й танцювати разом</button>
+          <button data-testid="peer-wave" onClick={()=>{online.emote('wave');closePanel()}}>Помахати</button>
+          <button data-testid="peer-mute" onClick={()=>toggleMute(peer.name)}>{muted.includes(peer.name)?'Читати':'Ігнорувати'} повідомлення</button>
+        </section>:<p>Гравець вийшов із кімнати.</p>)}
         {panel === 'report' && data && activeReport && <><p className="report-intro">Імпортовано справжні ресурси <strong>{activeReport.worldFile}</strong>. Старий клієнт і його сервери не запускаються.</p>
           <div className="report-grid"><div><strong>{activeReport.roomCount}</strong><span>кімнат</span></div><div><strong>{activeReport.objectCount}</strong><span>об’єктів</span></div><div><strong>{activeReport.modelsConverted}</strong><span>моделей</span></div><div><strong>{activeReport.texturesConverted}</strong><span>текстур</span></div></div>
           {activeReport.media && <p data-testid="media-report">Ресурсів зображень: {activeReport.media.resources}; декодованих кадрів і плиток: {activeReport.media.decodedFrames}; голограм із ракурсами: {activeReport.media.directionalHolograms}. MOV-плитки складаються в текстури, ракурси змінюються за напрямком камери, GIF/FLI відтворюються зі своїми затримками. Кнопка «Анімації» призупиняє часові анімації.</p>}

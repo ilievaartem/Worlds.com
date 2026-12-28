@@ -1,0 +1,37 @@
+import {test,expect} from '@playwright/test';
+
+test('Expedition outfit survives travel, AFK and a Classic round trip',async({page})=>{
+  test.setTimeout(120000);
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  const ui=(id:string)=>page.getByTestId(id);
+  await page.addInitScript(()=>localStorage.setItem('worlds-modern','true'));
+  await page.goto('/?play=1');
+  await expect(ui('connection-status')).toHaveText('Онлайн',{timeout:45000});
+  await ui('world-canvas').focus();await page.keyboard.press('i');
+  await ui('select-avatar-3d-paul').click();
+  await ui('suit-alpine').click();
+  await expect(ui('avatar-preview')).toHaveAttribute('data-joints','41');
+  await ui('avatar-preview').scrollIntoViewIfNeeded();
+  await page.waitForTimeout(800);
+  await page.screenshot({path:'artifacts/suit-preview.png'});
+  await ui('save-profile').click();
+  await expect(ui('viewport')).toHaveAttribute('data-suit','suit-alpine');
+  await page.keyboard.press('g');await ui('step-dancex2').click();
+  await expect(ui('viewport')).toHaveAttribute('data-self-avatar-clip','dancex2');
+  await page.waitForTimeout(600);
+  await page.screenshot({path:'artifacts/suit-dance.png'});
+  await page.keyboard.press('g');await ui('step-away').click();
+  await expect(ui('away-return')).toBeVisible();
+  await expect(ui('viewport')).toHaveAttribute('data-self-avatar-clip','snooze');
+  await ui('away-return').click();
+  await ui('toggle-rooms').click();await ui('room-ChatHall').click();
+  await expect(ui('current-room')).toHaveText('ChatHall');
+  await page.reload();
+  await expect(ui('viewport')).toHaveAttribute('data-suit','suit-alpine');
+  await ui('game-menu').click();await ui('edition-classic').click();
+  await expect(ui('viewport')).toHaveAttribute('data-suit','');
+  await ui('edition-modern').click();
+  await expect(ui('viewport')).toHaveAttribute('data-suit','suit-alpine');
+  expect(errors).toEqual([]);
+});

@@ -120,7 +120,7 @@ export interface ModelBatch {
 }
 
 export type AvatarSlot = 'upper' | 'lower' | 'shoes' | 'head';
-export type AvatarOutfit = Partial<Record<AvatarSlot, string>>;
+export type AvatarOutfit = Partial<Record<AvatarSlot, string>> & {accent?:string;pack?:'none'|'trail';boots?:'alpine'|'ember'|'polar';trousers?:'alpine'|'ember'|'polar';suit?:'alpine'|'ember'|'polar'};
 export interface AvatarDefinition {
   id: string; label: string; source: string; url?: string; aspect?: number;
   kind?: 'skeletal'; modelUrl?: string; bodyType?: string; joints?: number;
@@ -184,6 +184,7 @@ export interface TextureSequence {
 }
 
 export interface ViewStats {
+  crouch?:number; air?:boolean;
   roomId?: number;
   position: [number, number, number];
   meshes: number;
@@ -193,6 +194,11 @@ export interface ViewStats {
 }
 
 export interface PlayerState {
+  crouch?:number; air?:boolean;
+  away?:boolean;
+  presence?:'active'|'idle'|'away'|'afk'|'dnd';
+  gestureLoop?:boolean;
+  gestureSpeed?:number;
   id: string; name: string; avatarId: string; roomId: number;
   position: [number, number, number]; yaw: number;
   gesture?: string | null; gestureUntil?: number;

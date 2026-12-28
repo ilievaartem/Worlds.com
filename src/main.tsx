@@ -1,8 +1,8 @@
 import { createRoot } from 'react-dom/client';
-import { App } from './App';
+import { Boot } from './Boot';
 import './style.css';
 import './classic.css';
 import './editions.css';
 import './launch.css';
 
-createRoot(document.getElementById('root')!).render(<App />);
+createRoot(document.getElementById('root')!).render(<Boot />);

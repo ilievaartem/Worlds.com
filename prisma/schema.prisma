@@ -24,6 +24,19 @@ model User {
  grants RoomGrant[]
  muted Boolean @default(false)
  draft StudioDraft?
+ checkpoint PlayerCheckpoint?
+}
+model PlayerCheckpoint {
+ ownerId String @id
+ owner User @relation(fields:[ownerId], references:[id], onDelete:Cascade)
+ world String
+ room String
+ x Float
+ y Float
+ z Float
+ yaw Float
+ pitch Float
+ updatedAt DateTime @updatedAt
 }
 model RoomPost {
  id String @id

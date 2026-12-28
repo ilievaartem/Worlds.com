@@ -14,6 +14,10 @@ export function saved<T>(key: string, fallback: T): T {
       if (typeof v.name === 'string' && typeof v.avatarId === 'string') {
         const outfit:Record<string,string> = {};
         if (v.outfit && typeof v.outfit==='object' && !Array.isArray(v.outfit)) for (const [slot,id] of Object.entries(v.outfit)) {
+          if((slot==='boots'||slot==='trousers')&&typeof id==='string'&&['alpine','ember','polar'].includes(id))outfit[slot]=id;
+          if(slot==='pack'&&(id==='none'||id==='trail'))outfit.pack=id;
+          if(slot==='accent'&&typeof id==='string'&&/^#[a-f0-9]{6}$/i.test(id))outfit.accent=id;
+          if(slot==='suit'&&typeof id==='string'&&['alpine','ember','polar'].includes(id))outfit.suit=id;
           if (['upper','lower','shoes','head'].includes(slot)&&typeof id==='string'&&/^3d-[a-z0-9_-]{1,60}$/.test(id)) outfit[slot]=id;
         }
         return { name:v.name.replace(/[\u0000-\u001f]/g,'').trim().slice(0,24)||(fallback as {name:string}).name, avatarId:v.avatarId.slice(0,100),outfit } as T;

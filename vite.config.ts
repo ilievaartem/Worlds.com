@@ -1,9 +1,10 @@
+import {sitePlugin} from './tools/sitePlugin';
 import { defineConfig } from 'vite';
 import { createReadStream } from 'node:fs';
 import { join } from 'node:path';
 
 export default defineConfig({
-  plugins: [{
+  plugins: [sitePlugin(),{
     name: 'world-packets',
     configureServer(server) {
       // Imports publish new content hashes while the large asset tree is
@@ -26,6 +27,8 @@ export default defineConfig({
     },
   }],
   server: {
+    // A rebuild or edit during a long QA run must not reload the active scene.
+    hmr: process.env.WORLDS_QA === '1' ? false : undefined,
     allowedHosts: ['web'],
     proxy: {
       '/api': 'http://realtime:5174',
@@ -34,7 +37,7 @@ export default defineConfig({
     watch: {
       usePolling: true,
       interval: 1000,
-      ignored: ['**/tools/**', '**/server/**', '**/public/imported/**', '**/artifacts/**', '**/test-results/**', '**/playwright-report/**', '**/dist/**'],
+      ignored: ['**/client/out/**', '**/client/.next/**', '**/tools/**', '**/server/**', '**/public/imported/**', '**/artifacts/**', '**/test-results/**', '**/playwright-report/**', '**/dist/**'],
     },
   },
   resolve: { dedupe: ['react', 'react-dom'] },

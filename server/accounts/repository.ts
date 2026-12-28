@@ -2,6 +2,12 @@ import {PrismaClient} from '@prisma/client';
 export const db = new PrismaClient();
 export const publicUser = {id:true,username:true,name:true,avatarId:true,outfit:true,bio:true,role:true} as const;
 export class AccountRepository {
+ checkpoint(ownerId:string){
+   return db.playerCheckpoint.findUnique({where:{ownerId}});
+ }
+ saveCheckpoint(ownerId:string,pose:{world:string;room:string;x:number;y:number;z:number;yaw:number;pitch:number}){
+   return db.playerCheckpoint.upsert({where:{ownerId},create:{ownerId,...pose},update:pose});
+ }
  async moderation(actor:string,target:string,action:string,reason:string){
    const event=db.staffEvent.create({data:{actor,target,action,reason}});
    if(action==='report')return event;
