@@ -12,7 +12,7 @@ test('mouse shortcuts are conflict checked, persistent, scoped to the canvas and
   const ui=(id:string)=>page.getByTestId(id);
   await page.addInitScript(()=>localStorage.setItem('worlds-modern','true'));
   await page.goto('/?play=1');
-  await expect(ui('connection-status')).toHaveText('Онлайн',{timeout:45000});
+  await expect(ui('connection-status')).toHaveText('Online',{timeout:45000});
   const settings=async()=>{
     await ui('world-canvas').focus();
     await page.keyboard.press('Escape');
@@ -22,10 +22,10 @@ test('mouse shortcuts are conflict checked, persistent, scoped to the canvas and
   await ui('bind-KeyG1').click({button:'middle'});
   await expect(ui('bind-KeyG1')).toHaveValue('M3');
   await ui('bind-KeyM1').click({button:'middle'});
-  await expect(page.getByText('Ця клавіша вже зайнята')).toBeVisible();
+  await expect(page.getByText('Key already assigned')).toBeVisible();
   await ui('bindings-save').click();
   await page.reload();
-  await expect(ui('connection-status')).toHaveText('Онлайн',{timeout:45000});
+  await expect(ui('connection-status')).toHaveText('Online',{timeout:45000});
   await ui('world-canvas').click({button:'middle'});
   await expect(ui('step-stop')).toBeVisible();
   await page.keyboard.press('Escape');

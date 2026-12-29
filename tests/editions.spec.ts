@@ -11,7 +11,7 @@ test('change editions in place, move, persist, use mobile drawer and return to c
   await page.goto('/?play=1');
   await expect(ui('current-room')).toHaveText('Reception');
   await expect(view).toHaveAttribute('data-assets-ready','true');
-  await expect(ui('connection-status')).toHaveText('Онлайн');
+  await expect(ui('connection-status')).toHaveText('Online');
   await expect(view).toHaveAttribute('data-self-avatar-visible','true');
   await expect.poll(async()=>Number(await view.getAttribute('data-portal-views'))).toBeGreaterThanOrEqual(5);
   await ui('chat-input').fill('чернетка');
@@ -71,7 +71,7 @@ test('classic Worlds Center opens both archive versions from shared links',async
   for(const [world,name] of [['WorldsChat/hub22.world','hub_center'],['WorldsCenter/worldscenter1a.world','ChatHall'],['WorldsCenter/worldscenter1a.world','TunnelTransition']]){
     await page.goto('/?world='+encodeURIComponent(world)+'&room='+name);
     await expect(page.getByTestId('current-room')).toHaveText(name);
-    await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
+    await expect(page.getByTestId('connection-status')).toHaveText('Online');
     await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready','true');
     await page.screenshot({path:'artifacts/center-'+name+'.png'});
   }

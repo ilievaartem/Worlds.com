@@ -17,7 +17,7 @@ export function sitePlugin():Plugin{
    <meta name="robots" content="${origin?'index, follow':'noindex, nofollow'}">
    ${origin?'<link rel="canonical" href="'+origin+path+'">':''}
    <meta property="og:type" content="website">
-   <meta property="og:locale" content="uk_UA">
+   <meta property="og:locale" content="en_US">
    <meta property="og:site_name" content="worlds.reboot">
    <meta property="og:title" content="${title}">
    <meta property="og:description" content="${description}">
@@ -28,7 +28,7 @@ export function sitePlugin():Plugin{
    <meta name="twitter:card" content="summary_large_image">
    <meta name="twitter:image" content="${base}/worlds-share.jpg">`;
  }
- const guide='<!doctype html><html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+head('/guide/')+'</head><body>'+renderToStaticMarkup(createElement(SiteCopy,{guide:true}))+'</body></html>';
+ const guide='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">'+head('/guide/')+'</head><body>'+renderToStaticMarkup(createElement(SiteCopy,{guide:true}))+'</body></html>';
  const files=new Map<string,[string,string|Buffer]>([
    ['guide/index.html',['text/html; charset=utf-8',guide]],
    ['robots.txt',['text/plain',robots(origin)]],

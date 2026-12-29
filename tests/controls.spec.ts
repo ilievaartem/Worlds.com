@@ -6,14 +6,14 @@ test('secondary keys persist, avoid conflicts, change the camera and jump',async
   const ui=(name:string)=>page.getByTestId(name);
   await page.addInitScript(()=>localStorage.setItem('worlds-modern','true'));
   await page.goto('/?play=1');
-  await expect(ui('connection-status')).toHaveText('Онлайн');
+  await expect(ui('connection-status')).toHaveText('Online');
   await ui('toggle-rooms').click();await ui('settings').click();
   await ui('controls-open').click();
   await ui('bind-KeyC1').press('w');
-  await expect(page.getByText('Ця клавіша вже зайнята')).toBeVisible();
+  await expect(page.getByText('Key already assigned')).toBeVisible();
   await ui('bind-KeyC1').press('x');await ui('bindings-save').click();
   await page.reload();
-  await expect(ui('connection-status')).toHaveText('Онлайн');
+  await expect(ui('connection-status')).toHaveText('Online');
   await ui('world-canvas').focus();await page.keyboard.press('x');
   await expect(ui('viewport')).toHaveAttribute('data-camera-mode','first');
   const start=await ui('coordinates').textContent();

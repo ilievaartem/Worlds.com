@@ -25,7 +25,7 @@ test('preview stays offline, play connects, escape returns to launcher and resum
     if(width===390)await page.screenshot({path:'artifacts/launch-mobile.png'});
   }
   await ui('play').click();
-  await expect(ui('connection-status')).toHaveText('Онлайн');
+  await expect(ui('connection-status')).toHaveText('Online');
   expect(joins).toBeGreaterThan(0);
   await expect(ui('room-search')).toBeHidden();
   await expect(ui('chat-input')).toBeHidden();
@@ -45,6 +45,6 @@ test('preview stays offline, play connects, escape returns to launcher and resum
   await expect(ui('continue')).toContainText('ChatHall');
   await ui('continue').click();
   await expect(ui('current-room')).toHaveText('ChatHall');
-  await expect(ui('connection-status')).toHaveText('Онлайн');
+  await expect(ui('connection-status')).toHaveText('Online');
   expect(errors).toEqual([]);
 })

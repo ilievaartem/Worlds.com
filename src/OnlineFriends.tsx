@@ -1,3 +1,4 @@
+import {useText} from './Language';
 import {useEffect,useState} from 'react';
 import {accountApi} from './AccountPanel';
 
@@ -12,6 +13,7 @@ type Props={
 };
 
 export function OnlineFriends({accountId,roomId,refresh,onVisit,onWhisper,onAccount}:Props){
+  const t=useText();
   const [contacts,setContacts]=useState<Contact[]>([]);
   useEffect(()=>{
     let active=true;
@@ -29,10 +31,10 @@ export function OnlineFriends({accountId,roomId,refresh,onVisit,onWhisper,onAcco
     return ()=>{active=false;window.clearTimeout(timer);};
   },[accountId,refresh,roomId]);
 
-  return <section className="friend-rail" aria-label="Друзі онлайн">
+  return <section className="friend-rail" aria-label={t('Друзі онлайн')}>
     <button data-testid="friends-online" onClick={onAccount}>Друзі онлайн · {contacts.length}</button>
     {contacts.map(({name,roomId:id})=><button key={name} data-testid={'friend-go-'+name}
-      title={roomId===id?'Приватне повідомлення':'Перейти до кімнати друга'}
+      title={roomId===id?t('Приватне повідомлення'):'Перейти до кімнати друга'}
       onClick={()=>roomId===id?onWhisper(name):onVisit(id)}>
       {name} <span>{roomId===id?'✉':'↗'}</span>
     </button>)}

@@ -83,7 +83,7 @@ test('Classic and Modern guests accept a private invitation and stop independent
         if(packet.type==='presence')starts.set(name,packet.players.filter((p:any)=>p.gesture==='dance'&&p.gestureLoop).map((p:any)=>p.gestureStarted));
       }));
       await page.goto(baseURL+'/?play=1');
-      await expect(page.getByTestId('connection-status')).toHaveText('Онлайн',{timeout:45000});
+      await expect(page.getByTestId('connection-status')).toHaveText('Online',{timeout:45000});
     }
     await classic.getByTestId('world-canvas').focus();
     await classic.keyboard.press('Tab');

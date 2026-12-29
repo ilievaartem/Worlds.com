@@ -151,7 +151,7 @@ test('changing the local avatar keeps received whispers and /me sends an action'
   try {
     const alice = await first.newPage(), bob = await second.newPage();
     for (const [page, name] of [[alice, 'Action Alice'], [bob, 'Action Bob']] as const) {
-      await page.goto('/?play=1'); await expect(page.getByTestId('connection-status')).toHaveText('Онлайн',{timeout:45000});
+      await page.goto('/?play=1'); await expect(page.getByTestId('connection-status')).toHaveText('Online',{timeout:45000});
       await page.getByTestId('avatar').click(); await page.getByTestId('profile-name-input').fill(name); await page.getByTestId('save-profile').click();
     }
     await alice.getByTestId('online-users-toggle').click(); await alice.getByTestId('whisper-Action Bob').click();
@@ -159,7 +159,7 @@ test('changing the local avatar keeps received whispers and /me sends an action'
     await alice.getByTestId('chat-input').fill(secret); await alice.getByTestId('chat-send').click();
     await expect(bob.getByTestId('chat-messages')).toContainText(secret);
     await bob.getByTestId('avatar').click(); await bob.getByTestId('select-avatar-bear').click(); await bob.getByTestId('save-profile').click();
-    await expect(bob.getByTestId('connection-status')).toHaveText('Онлайн'); await expect(bob.getByTestId('chat-messages')).toContainText(secret);
+    await expect(bob.getByTestId('connection-status')).toHaveText('Online'); await expect(bob.getByTestId('chat-messages')).toContainText(secret);
     const action = `tests an action ${Date.now()}`;
     await bob.getByTestId('chat-input').fill(`/me ${action}`); await bob.getByTestId('chat-send').click();
     await expect(alice.getByTestId('chat-messages')).toContainText(action);

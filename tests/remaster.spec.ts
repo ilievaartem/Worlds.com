@@ -7,7 +7,7 @@ test('map transitions, wardrobe color, manual states and edition-specific bindin
  const errors:string[]=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.goto('/?play=1');
- await expect(ui('connection-status')).toHaveText('Онлайн');
+ await expect(ui('connection-status')).toHaveText('Online');
  await ui('world-canvas').focus();
  await page.keyboard.press('m');
  await ui('atlas-plus').click();
@@ -47,7 +47,7 @@ test('map transitions, wardrobe color, manual states and edition-specific bindin
  await ui('motion-loop').click();
  await expect(ui('step-jive')).toHaveCount(0);
  await page.screenshot({path:'artifacts/emote-wheel.png'});
- await ui('motion-search').fill('Вальс');
+ await ui('motion-search').fill('Waltz');
  await ui('motion-star').click();
  await ui('motion-collection').selectOption('favorites');
  await ui('step-waltza_0').click();

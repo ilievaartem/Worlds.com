@@ -4,7 +4,7 @@ async function ready(page: Page) {
   await page.goto('/?play=1');
   await expect(page.getByTestId('current-room')).toHaveText('Reception');
   await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready', 'true');
-  await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
+  await expect(page.getByTestId('connection-status')).toHaveText('Online');
 }
 
 async function profile(page: Page, name: string, avatar = 'penguin') {
@@ -55,7 +55,7 @@ test('avatar selection persists, bookmarks navigate and animation controls toggl
   await expect(page.getByTestId('animations')).toHaveAttribute('aria-pressed', 'false');
   await page.getByTestId('animations').click();
   await page.getByTestId('walking').click();
-  await expect(page.getByTestId('walking')).toHaveText('Політ');
+  await expect(page.getByTestId('walking')).toHaveText('Fly');
   await page.getByTestId('walking').click();
   await page.reload();
   await expect(page.getByTestId('profile-name')).toHaveText('Explorer QA');

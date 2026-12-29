@@ -10,5 +10,5 @@ export function Boot(){
     import('./App').then(module=>{if(active)setPlayer(()=>module.App)}).catch(()=>{if(active)setError(true)});
     return ()=>{active=false};
   },[]);
-  return Player?<Player/>:<><SiteCopy/>{error&&<button className="reboot-retry" data-testid="retry-player" onClick={()=>location.reload()}>Повторити завантаження</button>}</>;
+  return Player?<Player/>:<><SiteCopy/>{error&&<button className="reboot-retry" data-testid="retry-player" onClick={()=>location.reload()}>Retry loading</button>}</>;
 }

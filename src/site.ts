@@ -1,11 +1,11 @@
 export const pages = {
   '/': {
-    title: 'worlds.reboot — 3D-світи WorldsPlayer у браузері',
-    description: 'Відвідайте Ground Zero, оберіть аватара, подорожуйте порталами та спілкуйтеся з друзями у WorldsPlayer. Класичний і сучасний режими доступні в одному браузері.'
+    title: 'worlds.reboot — Explore WorldsPlayer in your browser',
+    description: 'Visit Ground Zero, choose an avatar, explore portals and chat with friends in Classic or Modern mode.'
   },
   '/guide/': {
-    title: 'Як грати у WorldsPlayer — керування та портали | worlds.reboot',
-    description: 'Як почати гру, змінити аватара, знайти кімнату, надіслати повідомлення й запросити друга на танець. Клавіші для Classic і Modern.'
+    title: 'How to play WorldsPlayer — Controls and portals | worlds.reboot',
+    description: 'Learn how to join a room, change avatars, chat and invite friends to dance in both editions.'
   }
 };
 export type Path = keyof typeof pages;

@@ -1,3 +1,4 @@
+import {useText,LanguageSelect} from './Language';
 import {useEffect,useState} from 'react';
 
 function Logo(){
@@ -20,27 +21,29 @@ type Props={
 };
 
 export function Launcher(p:Props){
+  const t=useText();
   const [intro,setIntro]=useState(()=>!matchMedia('(prefers-reduced-motion: reduce)').matches);
   useEffect(()=>{const timer=setTimeout(()=>setIntro(false),1700);return ()=>clearTimeout(timer)},[]);
-  if(intro)return <button className="orbit-boot" data-testid="skip-intro" onClick={()=>setIntro(false)}><Logo/><span>Пропустити ›</span></button>;
-  return <section className="launch" data-testid="launcher" aria-label="Головне меню">
+  if(intro)return <button className="orbit-boot" data-testid="skip-intro" onClick={()=>setIntro(false)}><Logo/><span>{t('Пропустити ›')}</span></button>;
+  return <section className="launch" data-testid="launcher" aria-label={t('Головне меню')}>
     <div className="launch-controls">
+      <LanguageSelect place="launcher"/>
       <h1 className="launch-title" aria-label="worlds.reboot"><Logo/></h1>
-      <p className="launch-summary">Досліджуйте 3D-світи, зустрічайтеся з друзями й подорожуйте порталами.</p>
-      <a className="launch-guide" href="/guide/" data-testid="launch-guide">Як грати у WorldsPlayer ↗</a>
-      <div className="switch-edition" aria-label="Версія гри">
-        {['Класична','Сучасна'].map((title,i)=><button key={title} data-testid={i?'launch-modern':'launch-classic'} aria-pressed={p.modern===!!i} onClick={()=>p.select(!!i)}>{title}</button>)}
+      <p className="launch-summary">{t('Досліджуйте 3D-світи, зустрічайтеся з друзями й подорожуйте порталами.')}</p>
+      <a className="launch-guide" href="/guide/" data-testid="launch-guide">{t('Як грати у WorldsPlayer ↗')}</a>
+      <div className="switch-edition" aria-label={t('Версія гри')}>
+        {[t('Класична'),t('Сучасна')].map((title,i)=><button key={title} data-testid={i?'launch-modern':'launch-classic'} aria-pressed={p.modern===!!i} onClick={()=>p.select(!!i)}>{title}</button>)}
       </div>
-      <button className="launch-primary" data-testid="play" disabled={!p.ready} onClick={()=>p.play(false)}>{p.ready?'Грати':'Завантаження…'} <span>→</span></button>
-      {p.resume&&<button data-testid="continue" disabled={!p.ready} onClick={()=>p.play(true)}>Продовжити · {p.resume}</button>}
+      <button className="launch-primary" data-testid="play" disabled={!p.ready} onClick={()=>p.play(false)}>{p.ready?t('Грати'):t('Завантаження…')} <span>→</span></button>
+      {p.resume&&<button data-testid="continue" disabled={!p.ready} onClick={()=>p.play(true)}>{t('Продовжити ·')} {p.resume}</button>}
       {(['worlds','avatar','settings','account','credits'] as const).map((id,i)=>
         <button key={id} data-testid={'launch-'+id} onClick={()=>p.open(id)}>
-          {['Вибрати світ','Персонаж','Налаштування',p.name.startsWith('Гість')?'Вхід / Реєстрація':'Друзі та пошта','Про гру'][i]}
+          {[t('Вибрати світ'),t('Персонаж'),t('Налаштування'),p.name.startsWith('Гість')?t('Вхід / Реєстрація'):t('Друзі та пошта'),t('Про гру')][i]}
         </button>)}
       {p.studio&&<button data-testid="launch-studio" onClick={p.studio}>WorldsShaper</button>}
-      <small role="status">{p.problem|| (p.ready?p.name:'Підготовка сцени й текстур…')}</small>
+      <small role="status">{p.problem|| (p.ready?p.name:t('Підготовка сцени й текстур…'))}</small>
       {p.notice&&<small data-testid="checkpoint-status" role="status">{p.notice}</small>}
-      {p.problem&&<button data-testid="launch-retry" onClick={()=>location.reload()}>Повторити</button>}
+      {p.problem&&<button data-testid="launch-retry" onClick={()=>location.reload()}>{t('Повторити')}</button>}
     </div>
     <div className="launch-place"><small>{p.modern?'EXPEDITION':'WORLDSPLAYER'}　 /　 {p.world}</small><strong>{p.room}</strong></div>
   </section>

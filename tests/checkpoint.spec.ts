@@ -25,7 +25,7 @@ test('checkpoint follows the account across browsers and rejects invalid writes'
     await expect(page.getByTestId('continue')).toContainText('ChatHall');
     await page.getByTestId('continue').click();
     await expect(page.getByTestId('current-room')).toHaveText('ChatHall');
-    await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
+    await expect(page.getByTestId('connection-status')).toHaveText('Online');
     await page.getByTestId('world-canvas').focus();
     await page.keyboard.press('Escape');
     await page.getByTestId('pause-leave').click();

@@ -7,13 +7,13 @@ test('two browsers accept friendship and exchange durable internal mail through 
   for(const [context,username]of [[first,a],[second,b]] as const)expect((await context.request.post(baseURL+'/api/account/register',{data:{username,password}})).ok()).toBe(true);
   const alice=await first.newPage(),bob=await second.newPage();
   for(const page of [alice,bob]){await page.goto(baseURL+'/?play=1');
-    await expect(page.getByTestId('connection-status')).toHaveText('Онлайн',{timeout:45000});
+    await expect(page.getByTestId('connection-status')).toHaveText('Online',{timeout:45000});
     await page.getByTestId('account-open').click();}
   await alice.getByTestId('friend-username').fill(b);await alice.getByTestId('friend-send').click();
   await expect(alice.getByTestId('friend-list')).toContainText('Запит надіслано');
-  await bob.getByTestId('social-refresh').click();await bob.getByRole('button',{name:'Прийняти',exact:true}).click();
+  await bob.getByTestId('social-refresh').click();await bob.getByRole('button',{name:'Accept',exact:true}).click();
   await expect.poll(async()=> (await (await first.request.get(baseURL+'/api/account/online-friends')).json()).map((p:{name:string})=>p.name)).toContain('@'+b);
-  await alice.getByTestId('social-refresh').click();await expect(alice.getByTestId('friend-list')).toContainText('Друзі');
+  await alice.getByTestId('social-refresh').click();await expect(alice.getByTestId('friend-list')).toContainText('Friends');
   await alice.getByTestId('mail-to').fill(b);await alice.getByTestId('mail-subject').fill('Offline hello');await alice.getByTestId('mail-body').fill('Stored message <script>plain text</script>');await alice.getByTestId('mail-send').click();
   await expect(alice.getByTestId('mail-list')).toContainText('Offline hello');await bob.reload();await bob.getByTestId('account-open').click();
   await expect(bob.getByTestId('mail-list')).toContainText('Stored message <script>plain text</script>');

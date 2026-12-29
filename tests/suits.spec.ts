@@ -7,7 +7,7 @@ test('Expedition outfit survives travel, AFK and a Classic round trip',async({pa
   const ui=(id:string)=>page.getByTestId(id);
   await page.addInitScript(()=>localStorage.setItem('worlds-modern','true'));
   await page.goto('/?play=1');
-  await expect(ui('connection-status')).toHaveText('Онлайн',{timeout:45000});
+  await expect(ui('connection-status')).toHaveText('Online',{timeout:45000});
   await ui('world-canvas').focus();await page.keyboard.press('i');
   await ui('select-avatar-3d-paul').click();
   await ui('suit-alpine').click();

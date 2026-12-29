@@ -11,7 +11,7 @@ try{
  await page.goto('http://127.0.0.1:5175/?play=1');
  await expect(page.getByTestId('current-room')).toHaveText('Reception');
  await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready','true');
- await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
+ await expect(page.getByTestId('connection-status')).toHaveText('Online');
  await page.getByTestId('room-search').fill('ChatHall');await page.getByTestId('room-ChatHall').click();
  await expect(page.getByTestId('current-room')).toHaveText('ChatHall');
  await expect(page.getByTestId('viewport')).toHaveAttribute('data-spawn-adjusted','true');

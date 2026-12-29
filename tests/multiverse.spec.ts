@@ -5,13 +5,13 @@ async function ready(page: Page) {
   await page.goto('/?play=1');
   await expect(page.getByTestId('current-room')).toHaveText('Reception');
   await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready', 'true');
-  await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
+  await expect(page.getByTestId('connection-status')).toHaveText('Online');
 }
 async function visit(page: Page, path: string) {
   await page.getByTestId('worlds').click();
   await page.getByTestId('world-search').fill(path);
   await page.getByTestId(`world-open-${path}`).click();
-  await expect(page.getByTestId('world-loading')).toHaveText('Локальний світ відкрито');
+  await expect(page.getByTestId('world-loading')).toHaveText('Local world ready');
   await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready', 'true');
 }
 async function name(page: Page, value: string) {

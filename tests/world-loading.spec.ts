@@ -24,7 +24,7 @@ test('new archive world loads on demand; failed download keeps the current room 
   await expect(page.getByTestId('current-world')).toHaveText(target.name);
   await expect(page.getByTestId('current-room')).toHaveText(target.defaultRoom);
   await expect(page.getByTestId('viewport')).toHaveAttribute('data-assets-ready', 'true');
-  await expect(page.getByTestId('connection-status')).toHaveText('Онлайн');
+  await expect(page.getByTestId('connection-status')).toHaveText('Online');
   await page.screenshot({ path: 'artifacts/aerosmith-world.png' });
   await page.getByTestId('history-back').click();
   await expect(page.getByTestId('current-world')).toHaveText('GroundZero');
@@ -41,9 +41,9 @@ test('returning home cancels a stale world visit before its delayed packet arriv
     await page.goto('/?play=1');
     await expect(page.getByTestId('current-room')).toHaveText('Reception');
     await openWorld(page);
-    await expect(page.getByTestId('world-loading')).toHaveText('Завантаження світу…');
+    await expect(page.getByTestId('world-loading')).toHaveText('Loading world…');
     await page.getByTestId('home').click();
-    await expect(page.getByTestId('world-loading')).toHaveText('Локальний світ відкрито');
+    await expect(page.getByTestId('world-loading')).toHaveText('Local world ready');
     const response = page.waitForResponse(r => r.url().endsWith(target.assetUrl!));
     release(); await response;
     await page.waitForTimeout(300);

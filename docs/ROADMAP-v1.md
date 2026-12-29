@@ -100,3 +100,9 @@ docker compose -f compose.qa.yaml up --abort-on-container-exit --exit-code-from 
 
 - [x] Reviewed the Alt Video Reel and added per-instance camera culling for large Modern Low architecture batches. Both TypeScript checks and 28 focused tests passed. See the [turn comparison](PERFORMANCE-REPORT.md).
 - [ ] Repeat on physical integrated graphics, including sustained camera turns and mirror-heavy locations. No sustained FPS gain confirmed yet.
+
+### Interface language selection
+
+- [x] Launcher, pause menu and settings share a browser-local language preference in Classic and Modern. English is the default for new or invalid preferences. Ukrainian, Polish, Spanish, French, Brazilian Portuguese, Simplified Chinese and Hindi are selectable. Room data, chat content, saved names and network identifiers stay unchanged.
+- [x] The language tests check all eight launcher choices at mobile width, fallback for a malformed preference, reload persistence and switching in a connected room.
+- [ ] Extend the catalog to the static guide, WorldsShaper, remaining secondary panels, runtime prompts and server feedback. Review translations with native speakers.

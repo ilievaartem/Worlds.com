@@ -156,3 +156,9 @@
 .player-shell.modern .dance-offer{background:#10242e;border:1px solid #6d969d;border-radius:12px;box-shadow:0 6px 24px #05131e66}
 .player-shell.modern .dance-offer button{border:0;border-radius:7px;background:#d6f4f1}
 .player-shell.modern .dance-offer button:last-of-type{background:#304858;color:white}
+
+.game-language{display:flex;align-items:center;justify-content:space-between;gap:8px;grid-column:1/-1;min-width:0;padding:5px 0}
+.game-language select{max-width:65%;min-width:0;font:inherit;padding:5px 8px;cursor:pointer}
+.launch .game-language{color:#e6edf2;font:14px system-ui}
+.launch .game-language select,.modern .game-language select{background:#121c27;color:#fff;border:1px solid #728596;border-radius:6px}
+.launch .launch-controls button,.pause-menu button{overflow-wrap:anywhere;white-space:normal;height:auto}

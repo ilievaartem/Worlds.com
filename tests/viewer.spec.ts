@@ -25,7 +25,7 @@ test('original Ground Zero renders without JavaScript or resource errors', async
 test('room search, empty search, switching and home work', async ({ page }) => {
   await ready(page);
   await page.getByTestId('room-search').fill('nothing-here-123');
-  await expect(page.getByText('Кімнату не знайдено')).toBeVisible();
+  await expect(page.getByText('Room not found')).toBeVisible();
   await page.getByTestId('room-search').fill('ChatHall');
   await page.getByTestId('room-ChatHall').click();
   await expect(page.getByTestId('current-room')).toHaveText('ChatHall');
@@ -72,7 +72,7 @@ test('map, help, report details and report download work', async ({ page }) => {
   await page.screenshot({ path: 'artifacts/map.png' });
   await page.getByTestId('close-dialog').click();
   await page.getByTestId('help').click();
-  await expect(page.getByText('Керування світом', { exact: true })).toBeVisible();
+  await expect(page.getByText('World controls', { exact: true })).toBeVisible();
   await page.screenshot({ path: 'artifacts/help.png' });
   await page.keyboard.press('Escape');
   await expect(page.getByRole('dialog')).not.toBeVisible();

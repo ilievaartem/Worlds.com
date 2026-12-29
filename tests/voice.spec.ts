@@ -13,7 +13,7 @@ test('opt-in room voice connects two fake microphones and stops on travel',async
       });
       const ui=(id:string)=>page.getByTestId(id);
       await page.goto(baseURL+'/?play=1');
-      await expect(ui('connection-status')).toHaveText('Онлайн');
+      await expect(ui('connection-status')).toHaveText('Online');
       await expect(ui('mic')).toHaveCount(0);
       await ui('settings').click();await ui('voice-enable').click();
       await expect(ui('voice-enable')).toHaveAttribute('aria-pressed','true');
