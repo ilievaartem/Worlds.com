@@ -21,7 +21,8 @@ try {
   if(!$since){throw 'Missing tunnel start time'}
   for($i=0;$i -lt 30;$i++){
     $logs=(Invoke-AlphaCompose logs --since $since --no-color tunnel) -join "`n"
-    if($logs -match 'https://([a-z0-9-]+\.trycloudflare\.com)'){
+    if($logs -match 'failed to request quick Tunnel'){throw 'Cloudflare could not register a temporary link'}
+    if($logs -match '\|\s+https://((?!api\.)[a-z0-9-]+\.trycloudflare\.com)/?\s+\|'){
       $domain=$Matches[1]
       break
     }
